@@ -1,0 +1,40 @@
+package sen
+
+import "fmt"
+
+// Meter is a display-oriented summary of an opponent's visible state.
+type Meter struct {
+	ID      string `yaml:"id"`
+	Display string `yaml:"display"`
+}
+
+// Display formats a value as a meter display string.
+func Display(v any) string {
+	return fmt.Sprint(v)
+}
+
+// Opponent is the core contract implemented by every combatant package.
+// Implementations should use pointer receivers and store persistent combat
+// state in exported struct fields so the engine can snapshot, diff, and
+// serialize them automatically.
+type Opponent interface {
+	Name() string
+	Desc() string
+	Alive() bool
+	Meters() []Meter
+	Actions() []Action
+	Targets() []Target
+}
+
+// Interceptor is optionally implemented by opponents with passive or persistent
+// defenses (such as armor, shields, or stances) that modify or negate incoming
+// effects regardless of the action chosen on the turn.
+type Interceptor interface {
+	Intercept(ctx *Ctx, e Effect) (Effect, Result)
+}
+
+// Ticker is optionally implemented by opponents that update state at the end
+// of each turn (such as regeneration, damage over time, or cooldowns).
+type Ticker interface {
+	Tick(ctx *Ctx)
+}

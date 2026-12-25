@@ -1,0 +1,6 @@
+# Binaries
+*.exe
+*.exe~
+
+# App data
+data/

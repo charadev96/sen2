@@ -18,6 +18,28 @@ import (
 	"github.com/charadev96/sen2/internal/state"
 )
 
+// FailureKind classifies a persisted agent failure awaiting user recovery.
+type FailureKind string
+
+const (
+	FailureActor    FailureKind = "actor"
+	FailureNarrator FailureKind = "narrator"
+	FailureOpening  FailureKind = "opening"
+	FailureRewrite  FailureKind = "rewrite"
+)
+
+// PendingFailure records an unresolved agent failure so the match stays in a
+// recoverable state across refreshes or restarts until the user chooses an action.
+type PendingFailure struct {
+	Kind             FailureKind    `yaml:"kind"`
+	Error            string         `yaml:"error"`
+	PlayerChoice     *combat.Choice `yaml:"player_choice,omitempty"`
+	Turn             int            `yaml:"turn,omitempty"`
+	RewriteFrom      int            `yaml:"rewrite_from,omitempty"`
+	BackupOpening    string         `yaml:"backup_opening,omitempty"`
+	BackupNarrations []string       `yaml:"backup_narrations,omitempty"`
+}
+
 // Sides stores raw YAML mappings (including opponent "id") for both combatants.
 type Sides struct {
 	Player yaml.RawMessage `yaml:"player"`
@@ -28,18 +50,25 @@ type Sides struct {
 type Record struct {
 	Date    time.Time          `yaml:"date"`
 	Seed    uint64             `yaml:"seed"`
+	Opening string             `yaml:"opening,omitempty"`
 	Initial Sides              `yaml:"initial"`
 	Current *Sides             `yaml:"current,omitempty"`
+	States  []Sides            `yaml:"states,omitempty"`
 	Turns   []combat.TurnDelta `yaml:"turns,omitempty"`
+	Pending *PendingFailure    `yaml:"pending,omitempty"`
 }
 
-// Loaded binds a live combat.Match to its save file identity and initial state.
+// Loaded binds a live combat.Match to its save file identity, snapshots, and
+// any persisted failure state.
 type Loaded struct {
 	ID       string
 	Date     time.Time
+	Opening  string
 	PlayerID string
 	FoeID    string
 	Initial  Sides
+	States   []Sides
+	Pending  *PendingFailure
 	Match    *combat.Match
 }
 
@@ -55,6 +84,7 @@ type Summary struct {
 	FoePortrait    string
 	Turn           int
 	Outcome        combat.Outcome
+	HasPending     bool
 }
 
 // Store persists and loads match saves in a local directory.
@@ -107,6 +137,7 @@ func (s *Store) List() ([]Summary, error) {
 			FoePortrait:    lm.Match.Portrait(combat.SideFoe),
 			Turn:           lm.Match.Turn,
 			Outcome:        lm.Match.Outcome,
+			HasPending:     lm.Pending != nil,
 		})
 	}
 
@@ -193,20 +224,86 @@ func (s *Store) Load(id string) (*Loaded, error) {
 	}
 
 	m := combat.NewMatch(player, foe, rec.Seed)
-	m.Turn = len(rec.Turns)
-	m.History = rec.Turns
+	m.Restore(player, foe, len(rec.Turns), rec.Turns)
 
 	return &Loaded{
 		ID:       id,
 		Date:     rec.Date,
+		Opening:  rec.Opening,
 		PlayerID: playerID,
 		FoeID:    foeID,
 		Initial:  rec.Initial,
+		States:   rec.States,
+		Pending:  rec.Pending,
 		Match:    m,
 	}, nil
 }
 
-// Save writes the current state and turn history of lm back to disk atomically.
+// RecordTurnState captures the current player/foe state as the snapshot for the
+// most recently stepped turn.
+func (s *Store) RecordTurnState(lm *Loaded) error {
+	pCur, err := state.EncodeWithID(lm.PlayerID, lm.Match.Player)
+	if err != nil {
+		return fmt.Errorf("encode player snapshot: %w", err)
+	}
+	fCur, err := state.EncodeWithID(lm.FoeID, lm.Match.Foe)
+	if err != nil {
+		return fmt.Errorf("encode foe snapshot: %w", err)
+	}
+	lm.States = append(lm.States, Sides{
+		Player: yaml.RawMessage(pCur),
+		Foe:    yaml.RawMessage(fCur),
+	})
+	return nil
+}
+
+// RevertToTurn restores lm to the exact state at the end of turn (0 = initial
+// match state), truncating subsequent turns and clearing any pending failure.
+func (s *Store) RevertToTurn(lm *Loaded, turn int) error {
+	if turn < 0 || turn > len(lm.Match.History) {
+		return fmt.Errorf("invalid revert turn %d (have %d)", turn, len(lm.Match.History))
+	}
+
+	var target Sides
+	if turn == 0 {
+		target = lm.Initial
+	} else {
+		if turn > len(lm.States) {
+			return fmt.Errorf("save %q has no snapshot for turn %d", lm.ID, turn)
+		}
+		target = lm.States[turn-1]
+	}
+
+	playerID, player, err := s.reg.Load(target.Player)
+	if err != nil {
+		return fmt.Errorf("revert turn %d player: %w", turn, err)
+	}
+	foeID, foe, err := s.reg.Load(target.Foe)
+	if err != nil {
+		return fmt.Errorf("revert turn %d foe: %w", turn, err)
+	}
+
+	history := make([]combat.TurnDelta, turn)
+	copy(history, lm.Match.History[:turn])
+
+	if turn < len(lm.States) {
+		states := make([]Sides, turn)
+		copy(states, lm.States[:turn])
+		lm.States = states
+	} else if turn == 0 {
+		lm.States = nil
+	}
+
+	lm.PlayerID = playerID
+	lm.FoeID = foeID
+	lm.Pending = nil
+	lm.Match.Restore(player, foe, turn, history)
+
+	return s.Save(lm)
+}
+
+// Save writes the current state, snapshots, turn history, and pending failure
+// of lm back to disk atomically.
 func (s *Store) Save(lm *Loaded) error {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return fmt.Errorf("mkdir saves %q: %w", s.dir, err)
@@ -229,12 +326,15 @@ func (s *Store) Save(lm *Loaded) error {
 	rec := Record{
 		Date:    lm.Date,
 		Seed:    lm.Match.Seed,
+		Opening: lm.Opening,
 		Initial: lm.Initial,
 		Current: &Sides{
 			Player: yaml.RawMessage(pCur),
 			Foe:    yaml.RawMessage(fCur),
 		},
-		Turns: lm.Match.History,
+		States:  lm.States,
+		Turns:   lm.Match.History,
+		Pending: lm.Pending,
 	}
 
 	out, err := yaml.Marshal(rec)

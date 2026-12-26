@@ -87,6 +87,27 @@ func (m *Match) ActionTargets(side Side, action sen.Action) []sen.Target {
 	return targetPool(m.Opponent(side), m.Opponent(OtherSide(side)), action)
 }
 
+// ValidateChoice verifies that choice is legal for side in the current match state.
+func (m *Match) ValidateChoice(side Side, choice Choice) error {
+	if m.Outcome != OutcomeOngoing {
+		return fmt.Errorf("match already finished: %s", m.Outcome)
+	}
+	_, _, err := validateChoice(side, m.Opponent(side), m.Opponent(OtherSide(side)), choice)
+	return err
+}
+
+// Restore replaces both combatants, turn counter, and history while keeping the
+// match seed and re-seeding deterministic RNG for the restored turn.
+func (m *Match) Restore(player, foe sen.Opponent, turn int, history []TurnDelta) {
+	m.Player = player
+	m.Foe = foe
+	m.Turn = turn
+	m.History = history
+	m.Outcome = evaluateOutcome(player.Alive(), foe.Alive())
+	s := m.Seed ^ (uint64(turn) * 0x9e3779b97f4a7c15)
+	m.rng = rand.New(rand.NewPCG(s, s^0x9e3779b97f4a7c15))
+}
+
 // Step validates both sides' choices and resolves one simultaneous turn.
 // If validation fails, neither combatant nor the match RNG is modified.
 func (m *Match) Step(playerChoice, foeChoice Choice) (TurnDelta, error) {

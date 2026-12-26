@@ -103,8 +103,8 @@ func copyNarration() templ.ComponentScript {
 
 func bootSen2UI() templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_bootSen2UI_d6e9`,
-		Function: `function __templ_bootSen2UI_d6e9(){if (window.__sen2UIBooted) return;
+		Name: `__templ_bootSen2UI_47ac`,
+		Function: `function __templ_bootSen2UI_47ac(){if (window.__sen2UIBooted) return;
 	window.__sen2UIBooted = true;
 
 	let activeSide = "you";
@@ -203,7 +203,10 @@ func bootSen2UI() templ.ComponentScript {
 
 		if (countEl) {
 			const range = min === max ? String(min) : min + "–" + max;
-			countEl.textContent = checked.length + " / " + range + " selected";
+			const nextText = checked.length + " / " + range + " selected";
+			if (countEl.textContent !== nextText) {
+				countEl.textContent = nextText;
+			}
 		}
 		if (commitBtn) {
 			commitBtn.disabled = checked.length < min || checked.length > max;
@@ -438,13 +441,23 @@ func bootSen2UI() templ.ComponentScript {
 		const freshFeed = Boolean(feed && !feed.dataset.bound);
 		const track = document.getElementById("meter-track");
 		const freshTrack = Boolean(track && !track.dataset.bound);
+		const targetForm = document.getElementById("target-form");
+		const freshTargetForm = Boolean(targetForm && !targetForm.dataset.bound);
+		const newMatchForm = document.getElementById("new-match-form");
+		const freshNewMatchForm = Boolean(newMatchForm && !newMatchForm.dataset.bound);
 
 		bindMeterTrack();
 		bindFeedPullUp();
 		bindSheetPullDown();
-		syncTargetForm();
-		syncNewMatchForm();
 
+		if (freshTargetForm) {
+			targetForm.dataset.bound = "1";
+			syncTargetForm();
+		}
+		if (freshNewMatchForm) {
+			newMatchForm.dataset.bound = "1";
+			syncNewMatchForm();
+		}
 		if (freshTrack) {
 			clearScrollLock();
 			activeSide = "you";
@@ -500,6 +513,7 @@ func bootSen2UI() templ.ComponentScript {
 		queueMicrotask(() => {
 			obsScheduled = false;
 			ensureBound();
+			observer.takeRecords();
 		});
 	});
 	observer.observe(document.body, { childList: true, subtree: true });
@@ -510,8 +524,8 @@ func bootSen2UI() templ.ComponentScript {
 
 	ensureBound();
 }`,
-		Call:       templ.SafeScript(`__templ_bootSen2UI_d6e9`),
-		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_d6e9`),
+		Call:       templ.SafeScript(`__templ_bootSen2UI_47ac`),
+		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_47ac`),
 	}
 }
 

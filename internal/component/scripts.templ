@@ -156,7 +156,10 @@ script bootSen2UI() {
 
 		if (countEl) {
 			const range = min === max ? String(min) : min + "–" + max;
-			countEl.textContent = checked.length + " / " + range + " selected";
+			const nextText = checked.length + " / " + range + " selected";
+			if (countEl.textContent !== nextText) {
+				countEl.textContent = nextText;
+			}
 		}
 		if (commitBtn) {
 			commitBtn.disabled = checked.length < min || checked.length > max;
@@ -391,13 +394,23 @@ script bootSen2UI() {
 		const freshFeed = Boolean(feed && !feed.dataset.bound);
 		const track = document.getElementById("meter-track");
 		const freshTrack = Boolean(track && !track.dataset.bound);
+		const targetForm = document.getElementById("target-form");
+		const freshTargetForm = Boolean(targetForm && !targetForm.dataset.bound);
+		const newMatchForm = document.getElementById("new-match-form");
+		const freshNewMatchForm = Boolean(newMatchForm && !newMatchForm.dataset.bound);
 
 		bindMeterTrack();
 		bindFeedPullUp();
 		bindSheetPullDown();
-		syncTargetForm();
-		syncNewMatchForm();
 
+		if (freshTargetForm) {
+			targetForm.dataset.bound = "1";
+			syncTargetForm();
+		}
+		if (freshNewMatchForm) {
+			newMatchForm.dataset.bound = "1";
+			syncNewMatchForm();
+		}
 		if (freshTrack) {
 			clearScrollLock();
 			activeSide = "you";
@@ -453,6 +466,7 @@ script bootSen2UI() {
 		queueMicrotask(() => {
 			obsScheduled = false;
 			ensureBound();
+			observer.takeRecords();
 		});
 	});
 	observer.observe(document.body, { childList: true, subtree: true });

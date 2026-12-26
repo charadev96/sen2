@@ -15,17 +15,50 @@ const (
 
 // Effect is the payload delivered from an acting opponent to a target.
 type Effect struct {
+	// Direct damage channels (non-negative magnitudes).
 	Blunt  int `yaml:"blunt,omitempty"`
 	Pierce int `yaml:"pierce,omitempty"`
-	Slash  int `yaml:"slash,omitempty"`
-	Burn   int `yaml:"burn,omitempty"`
-	Shock  int `yaml:"shock,omitempty"`
+	Cut    int `yaml:"cut,omitempty"`
 	Toxic  int `yaml:"toxic,omitempty"`
+	Shock  int `yaml:"shock,omitempty"`
+
+	// Mutually exclusive signed axes.
+	// Thermal: > 0 heat, < 0 cold.
+	// Force:   > 0 push, < 0 pull.
+	Thermal int `yaml:"thermal,omitempty"`
+	Force   int `yaml:"force,omitempty"`
+
+	// Non-damage channels and delivery properties (non-negative).
+	Twist int `yaml:"twist,omitempty"`
+	Heal  int `yaml:"heal,omitempty"`
+	Speed int `yaml:"speed,omitempty"`
 }
 
-// Sum returns the combined magnitude of all effect channels.
-func (e Effect) Sum() int {
-	return e.Blunt + e.Pierce + e.Slash + e.Burn + e.Shock + e.Toxic
+// Heat returns the positive heat magnitude of Thermal.
+func (e Effect) Heat() int {
+	return max(0, e.Thermal)
+}
+
+// Cold returns the positive cold magnitude of Thermal.
+func (e Effect) Cold() int {
+	return max(0, -e.Thermal)
+}
+
+// Push returns the positive push magnitude of Force.
+func (e Effect) Push() int {
+	return max(0, e.Force)
+}
+
+// Pull returns the positive pull magnitude of Force.
+func (e Effect) Pull() int {
+	return max(0, -e.Force)
+}
+
+// Damage returns the combined magnitude of all direct damage channels
+// (Blunt, Pierce, Cut, Toxic, Shock, and Thermal heat/cold).
+// Force, Twist, Heal, and Speed are excluded.
+func (e Effect) Damage() int {
+	return e.Blunt + e.Pierce + e.Cut + e.Toxic + e.Shock + e.Heat() + e.Cold()
 }
 
 // Empty reports whether all channels of the effect are zero.

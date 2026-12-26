@@ -38,3 +38,10 @@ type Interceptor interface {
 type Ticker interface {
 	Tick(ctx *Ctx)
 }
+
+// Portrait is optionally implemented by opponents that supply a portrait image
+// path for the UI. Implementations may vary the returned path based on current
+// combat state.
+type Portrait interface {
+	Portrait() string
+}

@@ -68,7 +68,7 @@ type TargetDelta struct {
 type DeliveryDelta struct {
 	From      Side          `yaml:"from"`
 	To        Side          `yaml:"to"`
-	Effect    sen.Effect    `yaml:"effect"`
+	Effect    sen.Effect    `yaml:"effect,omitempty"`
 	Counter   *StepDelta    `yaml:"counter,omitempty"`
 	Intercept *StepDelta    `yaml:"intercept,omitempty"`
 	Targets   []TargetDelta `yaml:"targets,omitempty"`

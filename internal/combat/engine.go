@@ -41,6 +41,22 @@ func (m *Match) Opponent(side Side) sen.Opponent {
 	return m.Player
 }
 
+// OtherSide returns the opposing side.
+func OtherSide(side Side) Side {
+	if side == SideFoe {
+		return SidePlayer
+	}
+	return SideFoe
+}
+
+// Portrait returns the optional portrait path for the given side, or "".
+func (m *Match) Portrait(side Side) string {
+	if p, ok := m.Opponent(side).(sen.Portrait); ok {
+		return p.Portrait()
+	}
+	return ""
+}
+
 // UsableActions returns all actions currently usable by side.
 func (m *Match) UsableActions(side Side) []sen.Action {
 	all := m.Opponent(side).Actions()
@@ -63,6 +79,12 @@ func (m *Match) UsableTargets(side Side) []sen.Target {
 		}
 	}
 	return out
+}
+
+// ActionTargets returns the full target pool (usable and unusable) for action
+// when performed by side.
+func (m *Match) ActionTargets(side Side, action sen.Action) []sen.Target {
+	return targetPool(m.Opponent(side), m.Opponent(OtherSide(side)), action)
 }
 
 // Step validates both sides' choices and resolves one simultaneous turn.
@@ -103,20 +125,17 @@ func (m *Match) Step(playerChoice, foeChoice Choice) (TurnDelta, error) {
 		},
 	}
 
-	// Phase 2: Deliver outgoing effects symmetrically.
-	if !pOut.Empty() && len(pTargets) > 0 {
-		d, err := deliver(SidePlayer, SideFoe, m.Foe, fAction, pOut, pTargets, sen.NewCtx(m.rng, m.Turn))
-		if err != nil {
-			return TurnDelta{}, fmt.Errorf("deliver player -> foe: %w", err)
-		}
-		delta.Deliveries = append(delta.Deliveries, d)
+	// Phase 2: Deliver effects symmetrically (to foe or self depending on TargetMode).
+	if pDelivery, ok, err := m.maybeDeliver(SidePlayer, pAction, fAction, pOut, pActionDelta.Result, pTargets); err != nil {
+		return TurnDelta{}, err
+	} else if ok {
+		delta.Deliveries = append(delta.Deliveries, pDelivery)
 	}
-	if !fOut.Empty() && len(fTargets) > 0 {
-		d, err := deliver(SideFoe, SidePlayer, m.Player, pAction, fOut, fTargets, sen.NewCtx(m.rng, m.Turn))
-		if err != nil {
-			return TurnDelta{}, fmt.Errorf("deliver foe -> player: %w", err)
-		}
-		delta.Deliveries = append(delta.Deliveries, d)
+
+	if fDelivery, ok, err := m.maybeDeliver(SideFoe, fAction, pAction, fOut, fActionDelta.Result, fTargets); err != nil {
+		return TurnDelta{}, err
+	} else if ok {
+		delta.Deliveries = append(delta.Deliveries, fDelivery)
 	}
 
 	// Phase 3: End-of-turn ticks.
@@ -145,6 +164,63 @@ func (m *Match) Step(playerChoice, foeChoice Choice) (TurnDelta, error) {
 	return delta, nil
 }
 
+func (m *Match) maybeDeliver(
+	actorSide Side,
+	actorAction, defenderAction sen.Action,
+	eff sen.Effect,
+	runRes sen.Result,
+	targetIDs []string,
+) (DeliveryDelta, bool, error) {
+	if len(targetIDs) == 0 || runRes == sen.Fail {
+		return DeliveryDelta{}, false, nil
+	}
+
+	actor := m.Opponent(actorSide)
+	foeSide := OtherSide(actorSide)
+	foe := m.Opponent(foeSide)
+
+	switch actorAction.Target.Side {
+	case sen.TargetSideFoe:
+		if eff.Empty() {
+			return DeliveryDelta{}, false, nil
+		}
+		pool := targetPool(actor, foe, actorAction)
+		d, err := deliverToFoe(actorSide, foeSide, foe, defenderAction, eff, targetIDs, pool, sen.NewCtx(m.rng, m.Turn))
+		if err != nil {
+			return DeliveryDelta{}, false, fmt.Errorf("deliver %s -> %s: %w", actorSide, foeSide, err)
+		}
+		return d, true, nil
+
+	case sen.TargetSideSelf:
+		if eff.Empty() && actorAction.Targets == nil {
+			return DeliveryDelta{}, false, nil
+		}
+		pool := targetPool(actor, foe, actorAction)
+		d, err := deliverToSelf(actorSide, actor, eff, targetIDs, pool, sen.NewCtx(m.rng, m.Turn))
+		if err != nil {
+			return DeliveryDelta{}, false, fmt.Errorf("deliver %s -> %s: %w", actorSide, actorSide, err)
+		}
+		return d, true, nil
+
+	default:
+		return DeliveryDelta{}, false, nil
+	}
+}
+
+func targetPool(actor, defender sen.Opponent, action sen.Action) []sen.Target {
+	if action.Targets != nil {
+		return action.Targets()
+	}
+	switch action.Target.Side {
+	case sen.TargetSideSelf:
+		return actor.Targets()
+	case sen.TargetSideFoe:
+		return defender.Targets()
+	default:
+		return nil
+	}
+}
+
 func validateChoice(side Side, actor, defender sen.Opponent, choice Choice) (sen.Action, []sen.Target, error) {
 	var found *sen.Action
 	for _, a := range actor.Actions() {
@@ -161,65 +237,109 @@ func validateChoice(side Side, actor, defender sen.Opponent, choice Choice) (sen
 		return sen.Action{}, nil, fmt.Errorf("%s: action %q is not usable", side, choice.Action)
 	}
 
-	usable := make([]sen.Target, 0)
-	usableIDs := make(map[string]struct{})
-	for _, t := range defender.Targets() {
+	mode := found.Target
+	if mode.Kind == sen.TargetNone || mode.Side == sen.TargetSideNone {
+		if len(choice.Targets) > 0 {
+			return sen.Action{}, nil, fmt.Errorf("%s: action %q does not accept targets", side, found.ID)
+		}
+		return *found, nil, nil
+	}
+
+	if mode.Side != sen.TargetSideFoe && mode.Side != sen.TargetSideSelf {
+		return sen.Action{}, nil, fmt.Errorf("%s: unsupported target side %q", side, mode.Side)
+	}
+
+	pool := targetPool(actor, defender, *found)
+	usable := make([]sen.Target, 0, len(pool))
+	usableIDs := make(map[string]struct{}, len(pool))
+	for _, t := range pool {
 		if t.IsUsable() {
 			usable = append(usable, t)
 			usableIDs[t.ID] = struct{}{}
 		}
 	}
 
-	switch found.Target.Kind {
-	case "", sen.TargetSelf, sen.TargetAllFoe, sen.TargetRandomFoe:
+	switch mode.Kind {
+	case sen.TargetAll:
 		if len(choice.Targets) > 0 {
 			return sen.Action{}, nil, fmt.Errorf("%s: action %q does not accept explicit targets", side, found.ID)
 		}
-		if found.Target.Kind == sen.TargetRandomFoe && found.Target.Count <= 0 {
-			return sen.Action{}, nil, fmt.Errorf("%s: action %q has invalid random target count %d", side, found.ID, found.Target.Count)
+	case sen.TargetRandom:
+		if len(choice.Targets) > 0 {
+			return sen.Action{}, nil, fmt.Errorf("%s: action %q does not accept explicit targets", side, found.ID)
+		}
+		if mode.Max <= 0 && mode.Min <= 0 {
+			return sen.Action{}, nil, fmt.Errorf("%s: action %q has invalid random target count", side, found.ID)
 		}
 	case sen.TargetChoose:
-		if found.Target.Count <= 0 {
-			return sen.Action{}, nil, fmt.Errorf("%s: action %q has invalid target count %d", side, found.ID, found.Target.Count)
+		if mode.Min <= 0 || mode.Max < mode.Min {
+			return sen.Action{}, nil, fmt.Errorf("%s: action %q has invalid target range %d..%d", side, found.ID, mode.Min, mode.Max)
 		}
-		want := min(found.Target.Count, len(usable))
-		if len(choice.Targets) != want {
-			return sen.Action{}, nil, fmt.Errorf("%s: action %q requires %d target(s), got %d", side, found.ID, want, len(choice.Targets))
+
+		minWant, maxWant := mode.Min, mode.Max
+		if len(usable) == 0 {
+			minWant, maxWant = 0, 0
+		} else if !mode.Duplicates {
+			minWant = min(minWant, len(usable))
+			maxWant = min(maxWant, len(usable))
 		}
+
+		if len(choice.Targets) < minWant || len(choice.Targets) > maxWant {
+			if minWant == maxWant {
+				return sen.Action{}, nil, fmt.Errorf("%s: action %q requires %d target(s), got %d", side, found.ID, minWant, len(choice.Targets))
+			}
+			return sen.Action{}, nil, fmt.Errorf("%s: action %q requires %d..%d target(s), got %d", side, found.ID, minWant, maxWant, len(choice.Targets))
+		}
+
 		seen := make(map[string]struct{}, len(choice.Targets))
 		for _, tid := range choice.Targets {
 			if _, ok := usableIDs[tid]; !ok {
 				return sen.Action{}, nil, fmt.Errorf("%s: target %q is not available", side, tid)
 			}
-			if _, dup := seen[tid]; dup {
-				return sen.Action{}, nil, fmt.Errorf("%s: duplicate target %q", side, tid)
+			if !mode.Duplicates {
+				if _, dup := seen[tid]; dup {
+					return sen.Action{}, nil, fmt.Errorf("%s: duplicate target %q", side, tid)
+				}
+				seen[tid] = struct{}{}
 			}
-			seen[tid] = struct{}{}
 		}
 	default:
-		return sen.Action{}, nil, fmt.Errorf("%s: unsupported target mode %q", side, found.Target.Kind)
+		return sen.Action{}, nil, fmt.Errorf("%s: unsupported target kind %q", side, mode.Kind)
 	}
 
 	return *found, usable, nil
 }
 
 func (m *Match) resolveTargets(mode sen.TargetMode, chosen []string, usable []sen.Target) []string {
-	switch mode.Kind {
-	case "", sen.TargetSelf:
+	if mode.Kind == sen.TargetNone || mode.Side == sen.TargetSideNone {
 		return nil
+	}
+
+	switch mode.Kind {
 	case sen.TargetChoose:
 		return slices.Clone(chosen)
-	case sen.TargetAllFoe:
+	case sen.TargetAll:
 		out := make([]string, len(usable))
 		for i, t := range usable {
 			out[i] = t.ID
 		}
 		return out
-	case sen.TargetRandomFoe:
-		count := min(mode.Count, len(usable))
-		if count <= 0 {
+	case sen.TargetRandom:
+		if len(usable) == 0 {
 			return nil
 		}
+		count := mode.Max
+		if count <= 0 {
+			count = mode.Min
+		}
+		if mode.Duplicates {
+			out := make([]string, count)
+			for i := range count {
+				out[i] = usable[m.rng.IntN(len(usable))].ID
+			}
+			return out
+		}
+		count = min(count, len(usable))
 		perm := m.rng.Perm(len(usable))
 		out := make([]string, count)
 		for i := range count {
@@ -262,12 +382,13 @@ func runAction(opp sen.Opponent, action sen.Action, targetIDs []string, ctx *sen
 	}, nil
 }
 
-func deliver(
+func deliverToFoe(
 	from, to Side,
 	defender sen.Opponent,
 	defAction sen.Action,
 	eff sen.Effect,
 	targetIDs []string,
+	pool []sen.Target,
 	ctx *sen.Ctx,
 ) (DeliveryDelta, error) {
 	delta := DeliveryDelta{
@@ -330,34 +451,69 @@ func deliver(
 	}
 
 	// 3. Deliver remaining effect to each selected target.
-	targetsByID := make(map[string]sen.Target)
-	for _, t := range defender.Targets() {
+	targets, err := deliverTargets(defender, eff, targetIDs, pool, ctx)
+	if err != nil {
+		return DeliveryDelta{}, err
+	}
+	delta.Targets = targets
+	return delta, nil
+}
+
+func deliverToSelf(
+	side Side,
+	actor sen.Opponent,
+	eff sen.Effect,
+	targetIDs []string,
+	pool []sen.Target,
+	ctx *sen.Ctx,
+) (DeliveryDelta, error) {
+	targets, err := deliverTargets(actor, eff, targetIDs, pool, ctx)
+	if err != nil {
+		return DeliveryDelta{}, err
+	}
+	return DeliveryDelta{
+		From:    side,
+		To:      side,
+		Effect:  eff,
+		Targets: targets,
+	}, nil
+}
+
+func deliverTargets(
+	recipient sen.Opponent,
+	eff sen.Effect,
+	targetIDs []string,
+	pool []sen.Target,
+	ctx *sen.Ctx,
+) ([]TargetDelta, error) {
+	targetsByID := make(map[string]sen.Target, len(pool))
+	for _, t := range pool {
 		targetsByID[t.ID] = t
 	}
 
+	out := make([]TargetDelta, 0, len(targetIDs))
 	for _, tid := range targetIDs {
 		target, ok := targetsByID[tid]
 		if !ok || target.Receive == nil {
 			continue
 		}
-		before, err := state.Snapshot(defender)
+		before, err := state.Snapshot(recipient)
 		if err != nil {
-			return DeliveryDelta{}, err
+			return nil, err
 		}
 		res := target.Receive(ctx, eff)
-		after, err := state.Snapshot(defender)
+		after, err := state.Snapshot(recipient)
 		if err != nil {
-			return DeliveryDelta{}, err
+			return nil, err
 		}
-		delta.Targets = append(delta.Targets, TargetDelta{
+		out = append(out, TargetDelta{
 			ID:     tid,
 			Result: res,
 			Diff:   state.Diff(before, after),
 			Notes:  ctx.TakeNotes(),
 		})
 	}
-
-	return delta, nil
+	return out, nil
 }
 
 func runTick(opp sen.Opponent, ctx *sen.Ctx) (*TickDelta, error) {

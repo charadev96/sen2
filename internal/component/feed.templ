@@ -8,13 +8,62 @@ import (
 	"github.com/charadev96/sen2/sen"
 )
 
+templ OpeningCard(matchID, opening string, canRewrite bool) {
+	if opening != "" {
+		<article class="turn-card">
+			<div class="turn-card-head">
+				<span>Opening</span>
+				<div class="turn-card-actions">
+					<button type="button" class="turn-btn" onclick={ copyNarration() }>Copy</button>
+					if canRewrite {
+						<button
+							type="button"
+							class="turn-btn"
+							hx-post={ "/matches/" + matchID + "/opening/rewrite" }
+							hx-target="#app"
+							hx-swap="outerSync"
+						>Rewrite</button>
+					}
+				</div>
+			</div>
+			<p class="turn-narration">{ opening }</p>
+		</article>
+	}
+}
+
 templ TurnCard(t TurnView) {
 	<article class="turn-card">
 		<div class="turn-card-head">
-			<span>{ fmt.Sprintf("Turn %d", t.Delta.Turn) }</span>
-			if t.Delta.Outcome != "" {
-				<span>{ string(t.Delta.Outcome) }</span>
-			}
+			<div class="turn-card-label">
+				<span>{ fmt.Sprintf("Turn %d", t.Delta.Turn) }</span>
+				if t.Delta.Outcome != "" {
+					<span class="turn-card-outcome">{ string(t.Delta.Outcome) }</span>
+				}
+			</div>
+			<div class="turn-card-actions">
+				if t.Delta.Narration != "" {
+					<button type="button" class="turn-btn" onclick={ copyNarration() }>Copy</button>
+				}
+				if t.CanRewrite {
+					<button
+						type="button"
+						class="turn-btn"
+						hx-post={ fmt.Sprintf("/matches/%s/turns/%d/rewrite", t.MatchID, t.Delta.Turn) }
+						hx-target="#app"
+						hx-swap="outerSync"
+					>Rewrite</button>
+				}
+				if t.CanRevert {
+					<button
+						type="button"
+						class="turn-btn turn-btn-danger"
+						hx-post={ fmt.Sprintf("/matches/%s/turns/%d/revert", t.MatchID, t.Delta.Turn) }
+						hx-confirm={ fmt.Sprintf("Revert match to end of Turn %d? Later turns will be removed.", t.Delta.Turn) }
+						hx-target="#app"
+						hx-swap="outerSync"
+					>Revert</button>
+				}
+			</div>
 		</div>
 		if t.Delta.Narration != "" {
 			<p class="turn-narration">{ t.Delta.Narration }</p>
@@ -31,7 +80,6 @@ templ TurnCard(t TurnView) {
 					<span>you</span>
 					<span>foe</span>
 				</div>
-				<!-- Band 1: Player's action (left) and its effects on self (left) / foe (right) -->
 				<div class="delta-cols">
 					<div class="delta-col">
 						@actionGroup(t.Delta.Actions.Player)
@@ -42,7 +90,6 @@ templ TurnCard(t TurnView) {
 					</div>
 				</div>
 				<hr class="delta-sep"/>
-				<!-- Band 2: Foe's action (right) and its effects on player (left) / self (right) -->
 				<div class="delta-cols">
 					<div class="delta-col">
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SideFoe, combat.SidePlayer)
@@ -52,7 +99,6 @@ templ TurnCard(t TurnView) {
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SideFoe, combat.SideFoe)
 					</div>
 				</div>
-				<!-- Band 3: End-of-turn ticks (last) -->
 				if t.Delta.Ticks != nil && (t.Delta.Ticks.Player != nil || t.Delta.Ticks.Foe != nil) {
 					<hr class="delta-sep"/>
 					<div class="delta-cols">
@@ -67,6 +113,42 @@ templ TurnCard(t TurnView) {
 			</div>
 		</details>
 	</article>
+}
+
+templ PendingCard(matchID string, p *PendingView) {
+	if p != nil {
+		<section id="pending-card" class="pending-card" role="alert">
+			<div class="pending-head">{ p.Title }</div>
+			if p.Error != "" {
+				<div class="pending-error">{ p.Error }</div>
+			}
+			<div class="pending-actions">
+				<button
+					type="button"
+					class="pending-btn pending-btn-primary"
+					hx-post={ "/matches/" + matchID + "/pending/retry" }
+					hx-target="#app"
+					hx-swap="outerSync"
+				>Retry</button>
+				if p.CanSkip {
+					<button
+						type="button"
+						class="pending-btn"
+						hx-post={ "/matches/" + matchID + "/pending/skip" }
+						hx-target="#app"
+						hx-swap="outerSync"
+					>Skip narration</button>
+				}
+				<button
+					type="button"
+					class="pending-btn pending-btn-danger"
+					hx-post={ "/matches/" + matchID + "/pending/revert" }
+					hx-target="#app"
+					hx-swap="outerSync"
+				>Revert</button>
+			</div>
+		</section>
+	}
 }
 
 templ actionGroup(a combat.ActionDelta) {

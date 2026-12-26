@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charadev96/sen2/internal/combat"
+	"github.com/charadev96/sen2/internal/save"
 	"github.com/charadev96/sen2/internal/state"
 	"github.com/charadev96/sen2/sen"
 )
@@ -19,6 +20,7 @@ type MatchCardView struct {
 	Turn        int
 	Outcome     combat.Outcome
 	Date        time.Time
+	HasPending  bool
 }
 
 // OpponentOptionView describes a selectable opponent on the new match screen.
@@ -34,15 +36,26 @@ type NewMatchData struct {
 	Error     string
 }
 
+// PendingView describes a persisted agent failure awaiting user recovery.
+type PendingView struct {
+	Kind    save.FailureKind
+	Title   string
+	Error   string
+	CanSkip bool
+}
+
 // PageData holds everything needed to render the mobile combat view.
 type PageData struct {
-	MatchID string
-	Turn    int
-	Outcome combat.Outcome
-	Player  SideView
-	Foe     SideView
-	Turns   []TurnView
-	Actions []ActionView
+	MatchID         string
+	Turn            int
+	Outcome         combat.Outcome
+	Opening         string
+	NarratorEnabled bool
+	Pending         *PendingView
+	Player          SideView
+	Foe             SideView
+	Turns           []TurnView
+	Actions         []ActionView
 }
 
 // SideView describes one combatant's portrait and meter panel.
@@ -91,13 +104,15 @@ type TargetView struct {
 	Usable bool
 }
 
-// TurnView wraps a TurnDelta with a compact one-line summary for the collapsed delta bar.
+// TurnView wraps a TurnDelta with per-turn UI capabilities.
 type TurnView struct {
-	Delta   combat.TurnDelta
-	Summary string
+	MatchID    string
+	Delta      combat.TurnDelta
+	CanRewrite bool
+	CanRevert  bool
 }
 
-// TurnUpdateData holds all fragments returned after committing a turn via HTMX.
+// TurnUpdateData holds fragments returned after a clean turn resolution via HTMX.
 type TurnUpdateData struct {
 	MatchID string
 	Turn    int
@@ -108,8 +123,40 @@ type TurnUpdateData struct {
 	Actions []ActionView
 }
 
-// ActionDeltaAlias avoids repeating the combat package import in templ helpers.
-type ActionDeltaAlias = combat.ActionDelta
+// BuildPendingView formats a save.PendingFailure for display.
+func BuildPendingView(p *save.PendingFailure) *PendingView {
+	if p == nil {
+		return nil
+	}
+	var title string
+	canSkip := false
+	switch p.Kind {
+	case save.FailureActor:
+		title = "Actor failed"
+		canSkip = false
+	case save.FailureNarrator:
+		title = fmt.Sprintf("Narrator failed · Turn %d", p.Turn)
+		canSkip = true
+	case save.FailureOpening:
+		title = "Opening narration failed"
+		canSkip = true
+	case save.FailureRewrite:
+		if p.Turn == 0 {
+			title = "Rewrite failed · Opening"
+		} else {
+			title = fmt.Sprintf("Rewrite failed · Turn %d", p.Turn)
+		}
+		canSkip = true
+	default:
+		title = "Agent failed"
+	}
+	return &PendingView{
+		Kind:    p.Kind,
+		Title:   title,
+		Error:   p.Error,
+		CanSkip: canSkip,
+	}
+}
 
 func boolFlag(b bool) string {
 	if b {
@@ -164,69 +211,19 @@ func TargetBadge(m sen.TargetMode) (string, string) {
 	return "self", ""
 }
 
-// FormatEffect renders non-zero effect channels as a compact inline string.
-func FormatEffect(e sen.Effect) string {
-	var parts []string
-	if e.Blunt != 0 {
-		parts = append(parts, fmt.Sprintf("blunt %d", e.Blunt))
-	}
-	if e.Pierce != 0 {
-		parts = append(parts, fmt.Sprintf("pierce %d", e.Pierce))
-	}
-	if e.Cut != 0 {
-		parts = append(parts, fmt.Sprintf("cut %d", e.Cut))
-	}
-	if e.Toxic != 0 {
-		parts = append(parts, fmt.Sprintf("toxic %d", e.Toxic))
-	}
-	if e.Shock != 0 {
-		parts = append(parts, fmt.Sprintf("shock %d", e.Shock))
-	}
-	if e.Heat() > 0 {
-		parts = append(parts, fmt.Sprintf("heat %d", e.Heat()))
-	}
-	if e.Cold() > 0 {
-		parts = append(parts, fmt.Sprintf("cold %d", e.Cold()))
-	}
-	if e.Push() > 0 {
-		parts = append(parts, fmt.Sprintf("push %d", e.Push()))
-	}
-	if e.Pull() > 0 {
-		parts = append(parts, fmt.Sprintf("pull %d", e.Pull()))
-	}
-	if e.Twist != 0 {
-		parts = append(parts, fmt.Sprintf("twist %d", e.Twist))
-	}
-	if e.Heal != 0 {
-		parts = append(parts, fmt.Sprintf("heal +%d", e.Heal))
-	}
-	if e.Speed != 0 {
-		parts = append(parts, fmt.Sprintf("spd %d", e.Speed))
-	}
-	return strings.Join(parts, " · ")
-}
-
-// FormatDiff renders a state change cleanly for the delta log.
+// FormatDiff renders a state change cleanly.
 func FormatDiff(c state.Change) string {
 	return fmt.Sprintf("%s %v→%v", c.Path, c.From, c.To)
 }
 
-// SummarizeTurn produces a compact one-line summary for a TurnDelta.
+// SummarizeTurn produces a compact summary string.
 func SummarizeTurn(d combat.TurnDelta) string {
 	var parts []string
 	if p := d.Actions.Player; p.Action != "" {
-		s := "you: " + p.Action
-		if len(p.Targets) > 0 {
-			s += " → " + strings.Join(p.Targets, ", ")
-		}
-		parts = append(parts, s)
+		parts = append(parts, p.Action)
 	}
 	if f := d.Actions.Foe; f.Action != "" {
-		s := "foe: " + f.Action
-		if len(f.Targets) > 0 {
-			s += " → " + strings.Join(f.Targets, ", ")
-		}
-		parts = append(parts, s)
+		parts = append(parts, f.Action)
 	}
-	return strings.Join(parts, "  |  ")
+	return strings.Join(parts, " | ")
 }

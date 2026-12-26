@@ -1,29 +1,32 @@
 package web
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"log"
-	"math/rand/v2"
 	"net"
 	"net/http"
 	"net/url"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/charadev96/sen2/internal/agent"
 	"github.com/charadev96/sen2/internal/assets"
 	"github.com/charadev96/sen2/internal/combat"
 	"github.com/charadev96/sen2/internal/component"
+	"github.com/charadev96/sen2/internal/config"
 	"github.com/charadev96/sen2/internal/registry"
 	"github.com/charadev96/sen2/internal/save"
 	"github.com/charadev96/sen2/sen"
 )
 
 type matchSession struct {
+	mu     sync.Mutex
 	loaded *save.Loaded
-	foeRNG *rand.Rand
 }
 
 // Server serves the mobile-only HTMX 4 + Templ UI for sen2.
@@ -31,15 +34,17 @@ type Server struct {
 	mu      sync.Mutex
 	reg     *registry.Registry
 	store   *save.Store
+	agents  *agent.Client
 	matches map[string]*matchSession
 	mux     *http.ServeMux
 }
 
-// New creates a Server backed by reg and store.
-func New(reg *registry.Registry, store *save.Store) *Server {
+// New creates a Server backed by reg, store, and agents.
+func New(reg *registry.Registry, store *save.Store, agents *agent.Client) *Server {
 	s := &Server{
 		reg:     reg,
 		store:   store,
+		agents:  agents,
 		matches: make(map[string]*matchSession),
 		mux:     http.NewServeMux(),
 	}
@@ -47,18 +52,28 @@ func New(reg *registry.Registry, store *save.Store) *Server {
 	return s
 }
 
-// Run starts the HTTP server using all statically registered opponents.
-func Run(addr, savesDir string) error {
+// Run starts the HTTP server using all statically registered opponents and the
+// LLM configuration from configPath.
+func Run(addr, savesDir, configPath string) error {
 	if addr == "" {
 		addr = ":8080"
 	}
 	if savesDir == "" {
 		savesDir = "data/saves"
 	}
+	if configPath == "" {
+		configPath = "data/config.yaml"
+	}
+
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
 
 	reg := registry.FromRegistered()
 	store := save.NewStore(savesDir, reg)
-	srv := New(reg, store)
+	agents := agent.New(cfg)
+	srv := New(reg, store, agents)
 
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
@@ -92,6 +107,14 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /matches/{id}/actions", s.handleActions)
 	s.mux.HandleFunc("GET /matches/{id}/actions/{action}", s.handleActionTargets)
 	s.mux.HandleFunc("POST /matches/{id}/turn", s.handleTurn)
+
+	s.mux.HandleFunc("POST /matches/{id}/pending/retry", s.handlePendingRetry)
+	s.mux.HandleFunc("POST /matches/{id}/pending/skip", s.handlePendingSkip)
+	s.mux.HandleFunc("POST /matches/{id}/pending/revert", s.handlePendingRevert)
+
+	s.mux.HandleFunc("POST /matches/{id}/opening/rewrite", s.handleOpeningRewrite)
+	s.mux.HandleFunc("POST /matches/{id}/turns/{turn}/rewrite", s.handleTurnRewrite)
+	s.mux.HandleFunc("POST /matches/{id}/turns/{turn}/revert", s.handleTurnRevert)
 }
 
 func (s *Server) handlePortrait(w http.ResponseWriter, r *http.Request) {
@@ -128,6 +151,7 @@ func (s *Server) handleMatchList(w http.ResponseWriter, r *http.Request) {
 			Turn:        sm.Turn,
 			Outcome:     sm.Outcome,
 			Date:        sm.Date,
+			HasPending:  sm.HasPending,
 		}
 	}
 
@@ -164,8 +188,23 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if s.agents.OpeningEnabled() {
+		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match)
+		if oerr != nil {
+			lm.Pending = &save.PendingFailure{
+				Kind:  save.FailureOpening,
+				Error: oerr.Error(),
+			}
+		} else {
+			lm.Opening = text
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save opening for match %q: %v", lm.ID, serr)
+		}
+	}
+
 	s.mu.Lock()
-	s.matches[lm.ID] = newSession(lm)
+	s.matches[lm.ID] = &matchSession{loaded: lm}
 	s.mu.Unlock()
 
 	http.Redirect(w, r, "/matches/"+lm.ID, http.StatusSeeOther)
@@ -196,17 +235,15 @@ func (s *Server) handleDeleteMatch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMatchPage(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-
-	s.mu.Lock()
-	sess, err := s.getSessionLocked(id)
+	sess, err := s.getSession(r.PathValue("id"))
 	if err != nil {
-		s.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
-	data := buildPageData(sess.loaded)
-	s.mu.Unlock()
+
+	sess.mu.Lock()
+	data := s.buildPageData(sess.loaded)
+	sess.mu.Unlock()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = component.Page(data).Render(r.Context(), w)
@@ -214,43 +251,45 @@ func (s *Server) handleMatchPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-
-	s.mu.Lock()
-	sess, err := s.getSessionLocked(id)
+	sess, err := s.getSession(id)
 	if err != nil {
-		s.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
+
+	sess.mu.Lock()
 	actions := buildActions(sess.loaded.Match)
-	ended := sess.loaded.Match.Outcome != combat.OutcomeOngoing
-	s.mu.Unlock()
+	disabled := sess.loaded.Match.Outcome != combat.OutcomeOngoing || sess.loaded.Pending != nil
+	sess.mu.Unlock()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = component.ActionList(id, actions, ended).Render(r.Context(), w)
+	_ = component.ActionList(id, actions, disabled).Render(r.Context(), w)
 }
 
 func (s *Server) handleActionTargets(w http.ResponseWriter, r *http.Request) {
 	matchID := r.PathValue("id")
 	actionID := r.PathValue("action")
 
-	s.mu.Lock()
-	sess, err := s.getSessionLocked(matchID)
+	sess, err := s.getSession(matchID)
 	if err != nil {
-		s.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
+
+	sess.mu.Lock()
 	data, ok := buildTargetPicker(matchID, sess.loaded.Match, actionID, "")
-	s.mu.Unlock()
+	sess.mu.Unlock()
 
 	if !ok {
 		http.NotFound(w, r)
 		return
 	}
 
-	trigger, _ := json.Marshal(map[string]string{
-		"sen2:focus-side": data.FocusSide,
+	trigger, _ := json.Marshal(map[string]any{
+		"sen2:focus-side": map[string]string{
+			"target": "body",
+			"side":   data.FocusSide,
+		},
 	})
 	w.Header().Set("HX-Trigger", string(trigger))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -264,68 +303,432 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	actionID := r.FormValue("action")
-	targets := r.Form["target"]
-
-	s.mu.Lock()
-	sess, err := s.getSessionLocked(matchID)
+	sess, err := s.getSession(matchID)
 	if err != nil {
-		s.mu.Unlock()
 		http.NotFound(w, r)
 		return
 	}
 
-	m := sess.loaded.Match
-	foeChoice, ok := pickFoeChoice(m, sess.foeRNG)
-	if !ok {
-		s.mu.Unlock()
-		http.Error(w, "foe has no usable actions", http.StatusConflict)
+	choice := combat.Choice{
+		Action:  r.FormValue("action"),
+		Targets: r.Form["target"],
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	m := lm.Match
+
+	if lm.Pending != nil {
+		s.renderTurnResult(w, r, lm)
 		return
 	}
 
-	delta, err := m.Step(combat.Choice{
-		Action:  actionID,
-		Targets: targets,
-	}, foeChoice)
-	if err != nil {
-		picker, found := buildTargetPicker(matchID, m, actionID, err.Error())
+	if err := m.ValidateChoice(combat.SidePlayer, choice); err != nil {
+		picker, found := buildTargetPicker(matchID, m, choice.Action, err.Error())
 		actions := buildActions(m)
-		ended := m.Outcome != combat.OutcomeOngoing
-		s.mu.Unlock()
+		disabled := m.Outcome != combat.OutcomeOngoing
 
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if found && picker.Action.Target.NeedsChoice() {
 			_ = component.TargetPicker(picker).Render(r.Context(), w)
 			return
 		}
-		_ = component.ActionList(matchID, actions, ended).Render(r.Context(), w)
+		_ = component.ActionList(matchID, actions, disabled).Render(r.Context(), w)
 		return
 	}
 
-	if err := s.store.Save(sess.loaded); err != nil {
-		log.Printf("save match %q: %v", matchID, err)
-	}
-
-	update := component.TurnUpdateData{
-		MatchID: matchID,
-		Turn:    m.Turn,
-		Outcome: m.Outcome,
-		NewTurn: component.TurnView{
-			Delta:   delta,
-			Summary: component.SummarizeTurn(delta),
-		},
-		Player:  buildSide(sess.loaded, combat.SidePlayer),
-		Foe:     buildSide(sess.loaded, combat.SideFoe),
-		Actions: buildActions(m),
-	}
-	s.mu.Unlock()
-
-	w.Header().Set("HX-Trigger", `{"sen2:turn-committed":true}`)
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = component.TurnUpdate(update).Render(r.Context(), w)
+	s.executeTurnLocked(r.Context(), lm, choice)
+	s.renderTurnResult(w, r, lm)
 }
 
-func (s *Server) getSessionLocked(id string) (*matchSession, error) {
+func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	p := lm.Pending
+	if p == nil {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	switch p.Kind {
+	case save.FailureActor:
+		if p.PlayerChoice == nil {
+			lm.Pending = nil
+			_ = s.store.Save(lm)
+		} else {
+			choice := *p.PlayerChoice
+			lm.Pending = nil
+			s.executeTurnLocked(r.Context(), lm, choice)
+		}
+
+	case save.FailureNarrator:
+		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.Opening, p.Turn, nil, nil)
+		if nerr != nil {
+			p.Error = nerr.Error()
+		} else {
+			if p.Turn >= 1 && p.Turn <= len(lm.Match.History) {
+				lm.Match.History[p.Turn-1].Narration = text
+			}
+			lm.Pending = nil
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save retry narrator %q: %v", lm.ID, serr)
+		}
+
+	case save.FailureOpening:
+		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match)
+		if oerr != nil {
+			p.Error = oerr.Error()
+		} else {
+			lm.Opening = text
+			lm.Pending = nil
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save retry opening %q: %v", lm.ID, serr)
+		}
+
+	case save.FailureRewrite:
+		s.runSequentialRewriteLocked(r.Context(), lm, p.Turn, p.RewriteFrom, p.BackupOpening, p.BackupNarrations)
+	}
+
+	s.renderAppShell(w, r, lm)
+}
+
+func (s *Server) handlePendingSkip(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	p := lm.Pending
+	if p == nil {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	switch p.Kind {
+	case save.FailureNarrator:
+		lm.Pending = nil
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save skip narrator %q: %v", lm.ID, serr)
+		}
+
+	case save.FailureOpening:
+		lm.Opening = ""
+		lm.Pending = nil
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save skip opening %q: %v", lm.ID, serr)
+		}
+
+	case save.FailureRewrite:
+		if p.Turn == 0 {
+			lm.Opening = ""
+		} else if p.Turn >= 1 && p.Turn <= len(lm.Match.History) {
+			lm.Match.History[p.Turn-1].Narration = ""
+		}
+		nextTurn := p.Turn + 1
+		if nextTurn > len(lm.Match.History) {
+			lm.Pending = nil
+			if serr := s.store.Save(lm); serr != nil {
+				log.Printf("save skip rewrite %q: %v", lm.ID, serr)
+			}
+		} else {
+			s.runSequentialRewriteLocked(r.Context(), lm, nextTurn, p.RewriteFrom, p.BackupOpening, p.BackupNarrations)
+		}
+	}
+
+	s.renderAppShell(w, r, lm)
+}
+
+func (s *Server) handlePendingRevert(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	p := lm.Pending
+	if p == nil {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	switch p.Kind {
+	case save.FailureActor:
+		lm.Pending = nil
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save revert actor %q: %v", lm.ID, serr)
+		}
+
+	case save.FailureNarrator:
+		if rerr := s.store.RevertToTurn(lm, max(0, p.Turn-1)); rerr != nil {
+			log.Printf("revert narrator turn %q: %v", lm.ID, rerr)
+			p.Error = "revert failed: " + rerr.Error()
+			_ = s.store.Save(lm)
+		}
+
+	case save.FailureOpening:
+		lm.Opening = ""
+		lm.Pending = nil
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save revert opening %q: %v", lm.ID, serr)
+		}
+
+	case save.FailureRewrite:
+		if p.RewriteFrom == 0 {
+			lm.Opening = p.BackupOpening
+		}
+		startTurn := max(1, p.RewriteFrom)
+		for i, orig := range p.BackupNarrations {
+			idx := startTurn - 1 + i
+			if idx >= 0 && idx < len(lm.Match.History) {
+				lm.Match.History[idx].Narration = orig
+			}
+		}
+		lm.Pending = nil
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save revert rewrite %q: %v", lm.ID, serr)
+		}
+	}
+
+	s.renderAppShell(w, r, lm)
+}
+
+func (s *Server) handleOpeningRewrite(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	if !s.agents.NarratorEnabled() || lm.Pending != nil {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	backup := make([]string, len(lm.Match.History))
+	for i, d := range lm.Match.History {
+		backup[i] = d.Narration
+	}
+	s.runSequentialRewriteLocked(r.Context(), lm, 0, 0, lm.Opening, backup)
+	s.renderAppShell(w, r, lm)
+}
+
+func (s *Server) handleTurnRewrite(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	turnNum, err := strconv.Atoi(r.PathValue("turn"))
+	if err != nil {
+		http.Error(w, "invalid turn", http.StatusBadRequest)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	if !s.agents.NarratorEnabled() || lm.Pending != nil || turnNum < 1 || turnNum > len(lm.Match.History) {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	backup := make([]string, len(lm.Match.History)-(turnNum-1))
+	for i := turnNum - 1; i < len(lm.Match.History); i++ {
+		backup[i-(turnNum-1)] = lm.Match.History[i].Narration
+	}
+	s.runSequentialRewriteLocked(r.Context(), lm, turnNum, turnNum, "", backup)
+	s.renderAppShell(w, r, lm)
+}
+
+func (s *Server) handleTurnRevert(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	turnNum, err := strconv.Atoi(r.PathValue("turn"))
+	if err != nil {
+		http.Error(w, "invalid turn", http.StatusBadRequest)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	if rerr := s.store.RevertToTurn(lm, turnNum); rerr != nil {
+		http.Error(w, rerr.Error(), http.StatusBadRequest)
+		return
+	}
+	s.renderAppShell(w, r, lm)
+}
+
+func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerChoice combat.Choice) {
+	m := lm.Match
+
+	foeChoice, err := s.agents.ChooseAction(ctx, m)
+	if err != nil {
+		c := playerChoice
+		lm.Pending = &save.PendingFailure{
+			Kind:         save.FailureActor,
+			PlayerChoice: &c,
+			Error:        err.Error(),
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save actor failure %q: %v", lm.ID, serr)
+		}
+		return
+	}
+
+	if _, err := m.Step(playerChoice, foeChoice); err != nil {
+		c := playerChoice
+		lm.Pending = &save.PendingFailure{
+			Kind:         save.FailureActor,
+			PlayerChoice: &c,
+			Error:        err.Error(),
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save step failure %q: %v", lm.ID, serr)
+		}
+		return
+	}
+
+	if err := s.store.RecordTurnState(lm); err != nil {
+		log.Printf("record turn snapshot %q: %v", lm.ID, err)
+	}
+	if err := s.store.Save(lm); err != nil {
+		log.Printf("save turn %q: %v", lm.ID, err)
+	}
+
+	if !s.agents.NarratorEnabled() {
+		return
+	}
+
+	text, nerr := s.agents.NarrateTurn(ctx, m, lm.Opening, m.Turn, nil, nil)
+	if nerr != nil {
+		lm.Pending = &save.PendingFailure{
+			Kind:  save.FailureNarrator,
+			Turn:  m.Turn,
+			Error: nerr.Error(),
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Printf("save narrator failure %q: %v", lm.ID, serr)
+		}
+		return
+	}
+
+	m.History[m.Turn-1].Narration = text
+	if err := s.store.Save(lm); err != nil {
+		log.Printf("save narration %q: %v", lm.ID, err)
+	}
+}
+
+func (s *Server) runSequentialRewriteLocked(
+	ctx context.Context,
+	lm *save.Loaded,
+	startAt, rewriteFrom int,
+	backupOpening string,
+	backupNarrations []string,
+) {
+	m := lm.Match
+
+	if startAt == 0 {
+		text, err := s.agents.NarrateOpening(ctx, m)
+		if err != nil {
+			lm.Pending = &save.PendingFailure{
+				Kind:             save.FailureRewrite,
+				Turn:             0,
+				RewriteFrom:      rewriteFrom,
+				BackupOpening:    backupOpening,
+				BackupNarrations: backupNarrations,
+				Error:            err.Error(),
+			}
+			_ = s.store.Save(lm)
+			return
+		}
+		lm.Opening = text
+		lm.Pending = nil
+		_ = s.store.Save(lm)
+		startAt = 1
+	}
+
+	for k := startAt; k <= len(m.History); k++ {
+		postYou, postFoe := s.snapshotOpponents(lm, k)
+		text, err := s.agents.NarrateTurn(ctx, m, lm.Opening, k, postYou, postFoe)
+		if err != nil {
+			lm.Pending = &save.PendingFailure{
+				Kind:             save.FailureRewrite,
+				Turn:             k,
+				RewriteFrom:      rewriteFrom,
+				BackupOpening:    backupOpening,
+				BackupNarrations: backupNarrations,
+				Error:            err.Error(),
+			}
+			_ = s.store.Save(lm)
+			return
+		}
+		m.History[k-1].Narration = text
+		lm.Pending = nil
+		_ = s.store.Save(lm)
+	}
+}
+
+func (s *Server) snapshotOpponents(lm *save.Loaded, turnNum int) (sen.Opponent, sen.Opponent) {
+	if turnNum < 1 || turnNum > len(lm.States) {
+		return nil, nil
+	}
+	st := lm.States[turnNum-1]
+	_, p, errP := s.reg.Load(st.Player)
+	_, f, errF := s.reg.Load(st.Foe)
+	if errP != nil || errF != nil {
+		return nil, nil
+	}
+	return p, f
+}
+
+func (s *Server) renderTurnResult(w http.ResponseWriter, r *http.Request, lm *save.Loaded) {
+	data := s.buildPageData(lm)
+	w.Header().Set("HX-Trigger", `{"sen2:turn-committed":{"target":"body"}}`)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = component.TurnResult(data).Render(r.Context(), w)
+}
+
+func (s *Server) renderAppShell(w http.ResponseWriter, r *http.Request, lm *save.Loaded) {
+	data := s.buildPageData(lm)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = component.AppShell(data).Render(r.Context(), w)
+}
+
+func (s *Server) getSession(id string) (*matchSession, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	if sess, ok := s.matches[id]; ok {
 		return sess, nil
 	}
@@ -333,17 +736,9 @@ func (s *Server) getSessionLocked(id string) (*matchSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	sess := newSession(lm)
+	sess := &matchSession{loaded: lm}
 	s.matches[id] = sess
 	return sess, nil
-}
-
-func newSession(lm *save.Loaded) *matchSession {
-	seed := lm.Match.Seed ^ 0x517cc1b727220a95
-	return &matchSession{
-		loaded: lm,
-		foeRNG: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
-	}
 }
 
 func (s *Server) buildOpponentOptions() []component.OpponentOptionView {
@@ -359,23 +754,34 @@ func (s *Server) buildOpponentOptions() []component.OpponentOptionView {
 	return out
 }
 
-func buildPageData(lm *save.Loaded) component.PageData {
+func (s *Server) buildPageData(lm *save.Loaded) component.PageData {
 	m := lm.Match
-	turns := make([]component.TurnView, len(m.History))
+	total := len(m.History)
+	hasPending := lm.Pending != nil
+	narrEnabled := s.agents.NarratorEnabled()
+
+	turns := make([]component.TurnView, total)
 	for i, d := range m.History {
+		turnNum := i + 1
 		turns[i] = component.TurnView{
-			Delta:   d,
-			Summary: component.SummarizeTurn(d),
+			MatchID:    lm.ID,
+			Delta:      d,
+			CanRewrite: narrEnabled && !hasPending,
+			CanRevert:  !hasPending && turnNum < total && turnNum <= len(lm.States),
 		}
 	}
+
 	return component.PageData{
-		MatchID: lm.ID,
-		Turn:    m.Turn,
-		Outcome: m.Outcome,
-		Player:  buildSide(lm, combat.SidePlayer),
-		Foe:     buildSide(lm, combat.SideFoe),
-		Turns:   turns,
-		Actions: buildActions(m),
+		MatchID:         lm.ID,
+		Turn:            m.Turn,
+		Outcome:         m.Outcome,
+		Opening:         lm.Opening,
+		NarratorEnabled: narrEnabled,
+		Pending:         component.BuildPendingView(lm.Pending),
+		Player:          buildSide(lm, combat.SidePlayer),
+		Foe:             buildSide(lm, combat.SideFoe),
+		Turns:           turns,
+		Actions:         buildActions(m),
 	}
 }
 
@@ -496,51 +902,6 @@ func portraitURL(oppID, relPath string) string {
 		return ""
 	}
 	return fmt.Sprintf("/opponents/%s/portrait/%s", url.PathEscape(oppID), clean)
-}
-
-func pickFoeChoice(m *combat.Match, rng *rand.Rand) (combat.Choice, bool) {
-	usable := m.UsableActions(combat.SideFoe)
-	if len(usable) == 0 {
-		return combat.Choice{}, false
-	}
-
-	act := usable[rng.IntN(len(usable))]
-	choice := combat.Choice{Action: act.ID}
-
-	if act.Target.NeedsChoice() {
-		pool := m.ActionTargets(combat.SideFoe, act)
-		var avail []sen.Target
-		for _, t := range pool {
-			if t.IsUsable() {
-				avail = append(avail, t)
-			}
-		}
-		if len(avail) > 0 {
-			minC, maxC := act.Target.Min, act.Target.Max
-			if !act.Target.Duplicates {
-				minC = min(minC, len(avail))
-				maxC = min(maxC, len(avail))
-			}
-			count := minC
-			if maxC > minC {
-				count = minC + rng.IntN(maxC-minC+1)
-			}
-			if act.Target.Duplicates {
-				choice.Targets = make([]string, count)
-				for i := range count {
-					choice.Targets[i] = avail[rng.IntN(len(avail))].ID
-				}
-			} else {
-				perm := rng.Perm(len(avail))
-				choice.Targets = make([]string, count)
-				for i := range count {
-					choice.Targets[i] = avail[perm[i]].ID
-				}
-			}
-		}
-	}
-
-	return choice, true
 }
 
 func changedMeterPaths(history []combat.TurnDelta, side combat.Side) map[string]bool {

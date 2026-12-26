@@ -4,60 +4,68 @@ import "fmt"
 
 templ Page(data PageData) {
 	@Layout("sen2") {
-		<main id="app" class="app">
-			<header class="topbar">
-				<div class="topbar-title">
-					<a class="topbar-back" href="/" aria-label="Back to matches">←</a>
-					<span id="turn-badge" class="turn-badge">{ fmt.Sprintf("T%d", data.Turn) }</span>
-					<span class="topbar-names">
-						<span>{ data.Player.Name }</span>
-						<span class="topbar-vs">vs</span>
-						<span>{ data.Foe.Name }</span>
-					</span>
-				</div>
-				<div id="outcome-slot">
-					if data.Outcome != "ongoing" {
-						<span class="outcome-pill">{ string(data.Outcome) }</span>
-					}
-				</div>
-			</header>
-			<section id="feed" class="feed" aria-label="Combat narration">
-				<div id="feed-list">
-					for _, t := range data.Turns {
-						@TurnCard(t)
-					}
-				</div>
-				if len(data.Turns) == 0 {
-					<p class="empty-state">Opening stance. Pull up or tap <strong>Actions</strong> to begin.</p>
-				}
-			</section>
-			@actTriggerButton(data.Outcome != "ongoing")
-			<div class="command-layer" aria-label="Command panel">
-				@MetersDrawer(data.Foe, data.Player)
-				<section id="action-sheet" class="action-sheet">
-					<div id="sheet-pull-bar" class="sheet-pull-bar" aria-hidden="true">
-						<div id="sheet-pull-fill" class="sheet-pull-fill"></div>
-					</div>
-					<div id="action-sheet-body" class="action-sheet-body">
-						@ActionList(data.MatchID, data.Actions, data.Outcome != "ongoing")
-					</div>
-				</section>
-			</div>
-		</main>
+		@AppShell(data)
 	}
 }
 
-templ actTriggerButton(ended bool) {
+templ AppShell(data PageData) {
+	<main id="app" class="app">
+		<header class="topbar">
+			<div class="topbar-title">
+				<a class="topbar-back" href="/" aria-label="Back to matches">←</a>
+				<span id="turn-badge" class="turn-badge">{ fmt.Sprintf("T%d", data.Turn) }</span>
+				<span class="topbar-names">
+					<span>{ data.Player.Name }</span>
+					<span class="topbar-vs">vs</span>
+					<span>{ data.Foe.Name }</span>
+				</span>
+			</div>
+			<div id="outcome-slot">
+				if data.Outcome != "ongoing" {
+					<span class="outcome-pill">{ string(data.Outcome) }</span>
+				}
+			</div>
+		</header>
+		<section id="feed" class="feed" aria-label="Combat narration">
+			<div id="feed-list">
+				@OpeningCard(data.MatchID, data.Opening, data.NarratorEnabled && data.Pending == nil)
+				for _, t := range data.Turns {
+					@TurnCard(t)
+				}
+			</div>
+			if data.Opening == "" && len(data.Turns) == 0 && data.Pending == nil {
+				<p class="empty-state">Opening stance. Pull up or tap <strong>Actions</strong> to begin.</p>
+			}
+			@PendingCard(data.MatchID, data.Pending)
+		</section>
+		@actTriggerButton(data.Outcome != "ongoing", data.Pending != nil)
+		<div class="command-layer" aria-label="Command panel">
+			@MetersDrawer(data.Foe, data.Player)
+			<section id="action-sheet" class="action-sheet">
+				<div id="sheet-pull-bar" class="sheet-pull-bar" aria-hidden="true">
+					<div id="sheet-pull-fill" class="sheet-pull-fill"></div>
+				</div>
+				<div id="action-sheet-body" class="action-sheet-body">
+					@ActionList(data.MatchID, data.Actions, data.Outcome != "ongoing" || data.Pending != nil)
+				</div>
+			</section>
+		</div>
+	</main>
+}
+
+templ actTriggerButton(ended, hasPending bool) {
 	<button
 		id="act-trigger"
 		type="button"
 		class="act-trigger"
 		onclick={ openCommand() }
-		disabled?={ ended }
+		disabled?={ ended || hasPending }
 	>
 		<span id="act-trigger-fill" class="act-trigger-fill" aria-hidden="true"></span>
 		<span id="act-trigger-label" class="act-trigger-label">
-			if ended {
+			if hasPending {
+				Resolve Error
+			} else if ended {
 				Match Ended
 			} else {
 				Actions
@@ -66,25 +74,8 @@ templ actTriggerButton(ended bool) {
 	</button>
 }
 
-templ TurnUpdate(data TurnUpdateData) {
-	@ActionList(data.MatchID, data.Actions, data.Outcome != "ongoing")
-	<hx-partial hx-target="#feed-list" hx-swap="beforeend">
-		@TurnCard(data.NewTurn)
+templ TurnResult(data PageData) {
+	<hx-partial hx-target="#app" hx-swap="outerSync">
+		@AppShell(data)
 	</hx-partial>
-	<hx-partial hx-target="#turn-badge" hx-swap="textContent">
-		{ fmt.Sprintf("T%d", data.Turn) }
-	</hx-partial>
-	<hx-partial hx-target="#outcome-slot" hx-swap="innerHTML">
-		if data.Outcome != "ongoing" {
-			<span class="outcome-pill">{ string(data.Outcome) }</span>
-		}
-	</hx-partial>
-	<hx-partial hx-target="#meters-drawer" hx-swap="outerMorph">
-		@MetersDrawer(data.Foe, data.Player)
-	</hx-partial>
-	if data.Outcome != "ongoing" {
-		<hx-partial hx-target="#act-trigger" hx-swap="outerMorph">
-			@actTriggerButton(true)
-		</hx-partial>
-	}
 }

@@ -30,7 +30,9 @@ templ MatchListPage(matches []MatchCardView) {
 									<span class="match-card-vs">vs</span>
 									<span>{ m.FoeName }</span>
 								</div>
-								if m.Outcome != "ongoing" {
+								if m.HasPending {
+									<span class="outcome-pill outcome-pill-err">error</span>
+								} else if m.Outcome != "ongoing" {
 									<span class="outcome-pill">{ string(m.Outcome) }</span>
 								}
 							</div>

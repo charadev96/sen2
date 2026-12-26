@@ -11,12 +11,16 @@ import templruntime "github.com/a-h/templ/runtime"
 
 func openCommand() templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_openCommand_3f55`,
-		Function: `function __templ_openCommand_3f55(){const app = document.getElementById("app");
-	if (app) app.classList.add("is-command");
+		Name: `__templ_openCommand_7648`,
+		Function: `function __templ_openCommand_7648(){if (window.sen2UI) {
+		window.sen2UI.openCommand();
+	} else {
+		const app = document.getElementById("app");
+		if (app) app.classList.add("is-command");
+	}
 }`,
-		Call:       templ.SafeScript(`__templ_openCommand_3f55`),
-		CallInline: templ.SafeScriptInline(`__templ_openCommand_3f55`),
+		Call:       templ.SafeScript(`__templ_openCommand_7648`),
+		CallInline: templ.SafeScriptInline(`__templ_openCommand_7648`),
 	}
 }
 
@@ -61,10 +65,46 @@ func syncNewMatchForm() templ.ComponentScript {
 	}
 }
 
+func copyNarration() templ.ComponentScript {
+	return templ.ComponentScript{
+		Name: `__templ_copyNarration_d9ce`,
+		Function: `function __templ_copyNarration_d9ce(){const btn = event.currentTarget;
+	const card = btn && btn.closest(".turn-card");
+	const p = card && card.querySelector(".turn-narration");
+	if (!p) return;
+	const text = p.textContent.trim();
+	if (!text) return;
+	const flash = () => {
+		const prev = btn.textContent;
+		btn.textContent = "Copied";
+		btn.classList.add("is-copied");
+		setTimeout(() => {
+			btn.textContent = prev;
+			btn.classList.remove("is-copied");
+		}, 1200);
+	};
+	if (navigator.clipboard && navigator.clipboard.writeText) {
+		navigator.clipboard.writeText(text).then(flash).catch(() => {});
+	} else {
+		const ta = document.createElement("textarea");
+		ta.value = text;
+		ta.style.position = "fixed";
+		ta.style.opacity = "0";
+		document.body.appendChild(ta);
+		ta.select();
+		try { document.execCommand("copy"); flash(); } catch (_) {}
+		document.body.removeChild(ta);
+	}
+}`,
+		Call:       templ.SafeScript(`__templ_copyNarration_d9ce`),
+		CallInline: templ.SafeScriptInline(`__templ_copyNarration_d9ce`),
+	}
+}
+
 func bootSen2UI() templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_bootSen2UI_bcff`,
-		Function: `function __templ_bootSen2UI_bcff(){if (window.__sen2UIBooted) return;
+		Name: `__templ_bootSen2UI_d6e9`,
+		Function: `function __templ_bootSen2UI_d6e9(){if (window.__sen2UIBooted) return;
 	window.__sen2UIBooted = true;
 
 	let activeSide = "you";
@@ -393,17 +433,46 @@ func bootSen2UI() templ.ComponentScript {
 		}, { passive: true });
 	}
 
+	function ensureBound() {
+		const feed = document.getElementById("feed");
+		const freshFeed = Boolean(feed && !feed.dataset.bound);
+		const track = document.getElementById("meter-track");
+		const freshTrack = Boolean(track && !track.dataset.bound);
+
+		bindMeterTrack();
+		bindFeedPullUp();
+		bindSheetPullDown();
+		syncTargetForm();
+		syncNewMatchForm();
+
+		if (freshTrack) {
+			clearScrollLock();
+			activeSide = "you";
+			updateTabUI("you");
+		}
+		if (freshFeed) {
+			scrollFeedToBottom(false);
+		}
+	}
+
 	window.sen2UI = {
-		openCommand: () => setCommand(true),
+		openCommand: () => {
+			ensureBound();
+			setCommand(true);
+		},
 		closeCommand: () => setCommand(false),
-		focusSide,
+		focusSide: (side, smooth) => {
+			ensureBound();
+			focusSide(side, smooth);
+		},
 		syncTargetForm,
 		syncNewMatchForm,
 	};
 
 	document.body.addEventListener("sen2:focus-side", (e) => {
-		const side = e.detail?.value || e.detail;
+		const side = e.detail?.side || e.detail?.value || e.detail;
 		if (side === "foe" || side === "you") {
+			ensureBound();
 			focusSide(side, true);
 		}
 	});
@@ -411,44 +480,38 @@ func bootSen2UI() templ.ComponentScript {
 	document.body.addEventListener("sen2:turn-committed", () => {
 		const empty = document.querySelector("#feed > .empty-state");
 		if (empty) empty.remove();
+		ensureBound();
 		setCommand(false);
 		requestAnimationFrame(() => scrollFeedToBottom(true));
 	});
 
-	function bindPage(isPageSwap) {
-		bindMeterTrack();
-		bindFeedPullUp();
-		bindSheetPullDown();
-		syncTargetForm();
-		syncNewMatchForm();
-		if (isPageSwap) {
-			clearScrollLock();
-			activeSide = "you";
-			updateTabUI("you");
-			scrollFeedToBottom(false);
-		} else {
-			updateTabUI(activeSide);
-		}
-	}
-
-	document.body.addEventListener("htmx:after:swap", (e) => {
-		const target = e.detail?.target || e.target;
-		const isPageSwap = target?.id === "app" || target === document.body;
-		bindPage(isPageSwap);
+	document.body.addEventListener("htmx:after:swap", () => {
+		ensureBound();
 	});
 
 	document.body.addEventListener("htmx:after:history:restore", () => {
-		bindPage(true);
+		ensureBound();
 	});
+
+	let obsScheduled = false;
+	const observer = new MutationObserver(() => {
+		if (obsScheduled) return;
+		obsScheduled = true;
+		queueMicrotask(() => {
+			obsScheduled = false;
+			ensureBound();
+		});
+	});
+	observer.observe(document.body, { childList: true, subtree: true });
 
 	document.addEventListener("keydown", (e) => {
 		if (e.key === "Escape") setCommand(false);
 	});
 
-	bindPage(true);
+	ensureBound();
 }`,
-		Call:       templ.SafeScript(`__templ_bootSen2UI_bcff`),
-		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_bcff`),
+		Call:       templ.SafeScript(`__templ_bootSen2UI_d6e9`),
+		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_d6e9`),
 	}
 }
 

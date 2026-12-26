@@ -71,8 +71,12 @@ func Run(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("resolve saves dir: %w", err)
 	}
+	absConfig, err := filepath.Abs(opts.ConfigPath)
+	if err != nil {
+		return fmt.Errorf("resolve config path: %w", err)
+	}
 
-	cmd := exec.Command(binPath, "-addr", opts.Addr, "-saves", absSaves)
+	cmd := exec.Command(binPath, "-addr", opts.Addr, "-saves", absSaves, "-config", absConfig)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = opts.Stdout
 	cmd.Stderr = opts.Stderr
@@ -339,8 +343,9 @@ func writeRunnerMain(buildDir, modPath string, specs []opponentSpec) error {
 	b.WriteString("func main() {\n")
 	b.WriteString("\taddr := flag.String(\"addr\", \":8080\", \"listen address\")\n")
 	b.WriteString("\tsaves := flag.String(\"saves\", \"data/saves\", \"saves directory\")\n")
+	b.WriteString("\tcfg := flag.String(\"config\", \"data/config.yaml\", \"config yaml path\")\n")
 	b.WriteString("\tflag.Parse()\n")
-	b.WriteString("\tif err := web.Run(*addr, *saves); err != nil {\n")
+	b.WriteString("\tif err := web.Run(*addr, *saves, *cfg); err != nil {\n")
 	b.WriteString("\t\tlog.Fatal(err)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n")

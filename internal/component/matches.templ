@@ -1,0 +1,144 @@
+package component
+
+import "fmt"
+
+templ MatchListPage(matches []MatchCardView) {
+	@Layout("sen2") {
+		<main id="app" class="app">
+			<header class="topbar">
+				<div class="topbar-title">
+					<span class="topbar-names">sen2</span>
+				</div>
+				<span id="match-count" class="turn-badge">{ fmt.Sprintf("%d", len(matches)) }</span>
+			</header>
+			<section id="match-list" class="screen-scroll" aria-label="Matches">
+				<a class="new-match-card" href="/new">
+					<span>+</span>
+					<span>New Match</span>
+				</a>
+				for _, m := range matches {
+					<div id={ "match-card-" + m.ID } class="match-card">
+						if m.FoePortrait != "" {
+							<div class="match-card-bg" aria-hidden="true">
+								<img src={ m.FoePortrait } alt=""/>
+							</div>
+						}
+						<a class="match-card-link" href={ templ.URL("/matches/" + m.ID) }>
+							<div class="match-card-top">
+								<div class="match-card-title">
+									<span>{ m.PlayerName }</span>
+									<span class="match-card-vs">vs</span>
+									<span>{ m.FoeName }</span>
+								</div>
+								if m.Outcome != "ongoing" {
+									<span class="outcome-pill">{ string(m.Outcome) }</span>
+								}
+							</div>
+							<div class="match-card-meta">
+								<span>{ fmt.Sprintf("T%d", m.Turn) }</span>
+								if d := FormatMatchDate(m.Date); d != "" {
+									<span>·</span>
+									<span>{ d }</span>
+								}
+							</div>
+						</a>
+						<button
+							type="button"
+							class="match-delete"
+							aria-label="Delete match"
+							hx-delete={ "/matches/" + m.ID }
+							hx-confirm="Delete this match?"
+							hx-swap="none"
+						>✕</button>
+					</div>
+				}
+				if len(matches) == 0 {
+					@MatchListEmpty()
+				}
+			</section>
+		</main>
+	}
+}
+
+templ MatchListEmpty() {
+	<p class="empty-state">No matches yet. Tap <strong>New Match</strong> to start one.</p>
+}
+
+templ MatchDeleted(id string, remaining int) {
+	<hx-partial hx-target={ "#match-card-" + id } hx-swap="delete"></hx-partial>
+	<hx-partial hx-target="#match-count" hx-swap="textContent">{ fmt.Sprintf("%d", remaining) }</hx-partial>
+	if remaining == 0 {
+		<hx-partial hx-target="#match-list" hx-swap="beforeend">
+			@MatchListEmpty()
+		</hx-partial>
+	}
+}
+
+templ NewMatchPage(data NewMatchData) {
+	@Layout("sen2 — New Match") {
+		<main id="app" class="app">
+			<header class="topbar">
+				<div class="topbar-title">
+					<a class="topbar-back" href="/" aria-label="Back to matches">←</a>
+					<span class="topbar-names">New Match</span>
+				</div>
+			</header>
+			if data.Error != "" {
+				<div class="sheet-error">{ data.Error }</div>
+			}
+			if len(data.Opponents) == 0 {
+				<section class="screen-scroll">
+					<p class="empty-state">
+						No opponents loaded. Add opponent packages to <code>data/config.yaml</code> and relaunch <code>sen2</code>.
+					</p>
+				</section>
+			} else {
+				<form id="new-match-form" class="new-match-form" method="post" action="/matches">
+					<div class="screen-scroll">
+						<section class="side-section">
+							<h2 class="side-section-title">You</h2>
+							<div class="opponent-grid">
+								for _, o := range data.Opponents {
+									<label class="opponent-card">
+										<input type="radio" name="player" value={ o.ID } onchange={ syncNewMatchForm() }/>
+										if o.Portrait != "" {
+											<div class="opponent-card-bg" aria-hidden="true">
+												<img src={ o.Portrait } alt=""/>
+											</div>
+										}
+										<div class="opponent-card-info">
+											<span class="opponent-card-name">{ o.Name }</span>
+											<span class="opponent-card-id">{ o.ID }</span>
+										</div>
+									</label>
+								}
+							</div>
+						</section>
+						<section class="side-section">
+							<h2 class="side-section-title">Foe</h2>
+							<div class="opponent-grid">
+								for _, o := range data.Opponents {
+									<label class="opponent-card">
+										<input type="radio" name="foe" value={ o.ID } onchange={ syncNewMatchForm() }/>
+										if o.Portrait != "" {
+											<div class="opponent-card-bg" aria-hidden="true">
+												<img src={ o.Portrait } alt=""/>
+											</div>
+										}
+										<div class="opponent-card-info">
+											<span class="opponent-card-name">{ o.Name }</span>
+											<span class="opponent-card-id">{ o.ID }</span>
+										</div>
+									</label>
+								}
+							</div>
+						</section>
+					</div>
+					<footer class="new-match-footer">
+						<button id="start-match-btn" type="submit" class="commit-btn" disabled>Start Match</button>
+					</footer>
+				</form>
+			}
+		</main>
+	}
+}

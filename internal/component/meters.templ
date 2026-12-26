@@ -1,0 +1,62 @@
+package component
+
+import "fmt"
+
+templ MetersDrawer(foe, player SideView) {
+	<section id="meters-drawer" class="meters-drawer">
+		<div class="meters-tabs" role="tablist">
+			<button
+				type="button"
+				class="meter-tab is-active"
+				data-side="you"
+				onclick={ switchMeterTab("you") }
+			>
+				{ player.Label }
+				<span class="meter-tab-count">{ fmt.Sprintf("(%d)", len(player.Meters)) }</span>
+			</button>
+			<button
+				type="button"
+				class="meter-tab"
+				data-side="foe"
+				onclick={ switchMeterTab("foe") }
+			>
+				{ foe.Label }
+				<span class="meter-tab-count">{ fmt.Sprintf("(%d)", len(foe.Meters)) }</span>
+			</button>
+			<button
+				type="button"
+				class="drawer-close"
+				aria-label="Close command panel"
+				onclick={ closeCommand() }
+			>✕</button>
+		</div>
+		<div id="meter-track" class="meter-track">
+			@MeterSlide(player)
+			@MeterSlide(foe)
+		</div>
+	</section>
+}
+
+templ MeterSlide(side SideView) {
+	<div id={ "meter-slide-" + side.TabKey } class="meter-slide" data-slide={ side.TabKey }>
+		if side.Portrait != "" {
+			<div class="portrait-backdrop" aria-hidden="true">
+				<img class="portrait-img" src={ side.Portrait } alt=""/>
+				<div class="portrait-vignette"></div>
+			</div>
+		}
+		<div class="meter-slide-scroll">
+			<div class="meter-slide-content">
+				<h2 class="portrait-name">{ side.Name }</h2>
+				<div class="meter-grid">
+					for _, m := range side.Meters {
+						<div id={ "meter-" + side.TabKey + "-" + m.ID } class={ "meter-cell", templ.KV("is-changed", m.Changed) }>
+							<span class="meter-id">{ m.ID }</span>
+							<span class="meter-val">{ m.Display }</span>
+						</div>
+					}
+				</div>
+			</div>
+		</div>
+	</div>
+}

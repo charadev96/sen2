@@ -22,7 +22,7 @@ templ AppShell(data PageData) {
 			</div>
 			<div id="outcome-slot">
 				if data.Outcome != "ongoing" {
-					<span class="outcome-pill">{ string(data.Outcome) }</span>
+					<span class="outcome-pill">{ FormatOutcome(data.Outcome) }</span>
 				}
 			</div>
 		</header>

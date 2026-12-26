@@ -31,9 +31,9 @@ templ MatchListPage(matches []MatchCardView) {
 									<span>{ m.FoeName }</span>
 								</div>
 								if m.HasPending {
-									<span class="outcome-pill outcome-pill-err">error</span>
+									<span class="outcome-pill outcome-pill-err">ERROR</span>
 								} else if m.Outcome != "ongoing" {
-									<span class="outcome-pill">{ string(m.Outcome) }</span>
+									<span class="outcome-pill">{ FormatOutcome(m.Outcome) }</span>
 								}
 							</div>
 							<div class="match-card-meta">

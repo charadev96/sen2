@@ -155,12 +155,15 @@ button {
 }
 
 .outcome-pill {
-  padding: 0.15rem 0.5rem;
+  padding: 0.14rem 0.45rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 5px;
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--accent-warn);
+  white-space: nowrap;
 }
 
 .outcome-pill-err {
@@ -918,6 +921,7 @@ button {
 }
 
 .action-name {
+  font-family: var(--font-mono);
   font-size: 0.92rem;
   font-weight: 500;
   color: var(--text);
@@ -973,6 +977,7 @@ button {
 }
 
 .target-intro-name {
+  font-family: var(--font-mono);
   font-size: 0.94rem;
   font-weight: 600;
   color: var(--text);
@@ -1024,6 +1029,7 @@ button {
 }
 
 .target-option-id {
+  font-family: var(--font-mono);
   font-size: 0.88rem;
   font-weight: 500;
   color: var(--text);

@@ -37,7 +37,7 @@ templ TurnCard(t TurnView) {
 			<div class="turn-card-label">
 				<span>{ fmt.Sprintf("Turn %d", t.Delta.Turn) }</span>
 				if t.Delta.Outcome != "" {
-					<span class="turn-card-outcome">{ string(t.Delta.Outcome) }</span>
+					<span class="turn-card-outcome">{ FormatOutcome(t.Delta.Outcome) }</span>
 				}
 			</div>
 			<div class="turn-card-actions">

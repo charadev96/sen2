@@ -172,6 +172,11 @@ func targetRangeLabel(minCount, maxCount int) string {
 	return fmt.Sprintf("%d–%d", minCount, maxCount)
 }
 
+// FormatOutcome renders a combat.Outcome without underscores in uppercase.
+func FormatOutcome(o combat.Outcome) string {
+	return strings.ToUpper(strings.ReplaceAll(string(o), "_", " "))
+}
+
 // FormatMatchDate formats a match timestamp concisely for a match card.
 func FormatMatchDate(t time.Time) string {
 	if t.IsZero() {

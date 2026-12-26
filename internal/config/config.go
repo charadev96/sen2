@@ -10,13 +10,55 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Config holds the subset of sen configuration needed by the launcher and
-// combat server (LLM settings are intentionally ignored for now).
+// Config holds the sen2 launcher, opponent, and LLM agent configuration.
 type Config struct {
-	Opponents []string `yaml:"opponents"`
+	Opponents []string       `yaml:"opponents"`
+	LLM       LLMConfig      `yaml:"llm"`
+	Actor     ActorConfig    `yaml:"actor"`
+	Narrator  NarratorConfig `yaml:"narrator"`
 }
 
-// Load parses a YAML config file at path. An empty file returns an empty Config.
+// LLMConfig configures OpenRouter credentials and reusable model profiles.
+type LLMConfig struct {
+	APIKey string        `yaml:"api_key"`
+	Models []ModelConfig `yaml:"models"`
+}
+
+// ModelConfig configures an OpenRouter model ID, reasoning effort, and pricing tier.
+type ModelConfig struct {
+	ID    string `yaml:"id"`
+	Think string `yaml:"think,omitempty"`
+	Tier  string `yaml:"tier,omitempty"`
+}
+
+// ActorConfig configures the foe-controlling agent (always active).
+type ActorConfig struct {
+	Model   string       `yaml:"model"`
+	Context ActorContext `yaml:"context"`
+}
+
+// ActorContext configures the mechanical context window for the actor.
+type ActorContext struct {
+	System string `yaml:"system"`
+	Deltas int    `yaml:"deltas"`
+}
+
+// NarratorConfig configures the optional combat narrator agent.
+type NarratorConfig struct {
+	Enabled bool            `yaml:"enabled"`
+	Opening bool            `yaml:"opening"`
+	Model   string          `yaml:"model"`
+	Context NarratorContext `yaml:"context"`
+}
+
+// NarratorContext configures the multi-turn context window for the narrator.
+type NarratorContext struct {
+	System   string `yaml:"system"`
+	Messages int    `yaml:"messages"`
+	Deltas   int    `yaml:"deltas"`
+}
+
+// Load parses a YAML config file at path. An empty file returns a default Config.
 func Load(path string) (Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -26,13 +68,11 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
 	}
 
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return Config{}, nil
-	}
-
 	var cfg Config
-	if err := yaml.Unmarshal(raw, &cfg); err != nil {
-		return Config{}, fmt.Errorf("parse config %q: %w", path, err)
+	if len(bytes.TrimSpace(raw)) > 0 {
+		if err := yaml.Unmarshal(raw, &cfg); err != nil {
+			return Config{}, fmt.Errorf("parse config %q: %w", path, err)
+		}
 	}
 
 	seen := make(map[string]struct{}, len(cfg.Opponents))
@@ -50,5 +90,39 @@ func Load(path string) (Config, error) {
 	}
 	cfg.Opponents = clean
 
+	if cfg.Actor.Context.Deltas <= 0 {
+		cfg.Actor.Context.Deltas = 5
+	}
+	if cfg.Narrator.Context.Messages <= 0 {
+		cfg.Narrator.Context.Messages = 20
+	}
+	if cfg.Narrator.Context.Deltas <= 0 {
+		cfg.Narrator.Context.Deltas = 5
+	}
+
 	return cfg, nil
+}
+
+// ResolveAPIKey returns the configured OpenRouter API key or falls back to
+// the OPENROUTER_API_KEY environment variable.
+func (c Config) ResolveAPIKey() string {
+	if key := strings.TrimSpace(c.LLM.APIKey); key != "" {
+		return key
+	}
+	return strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+}
+
+// ResolveModel returns the ModelConfig matching id, or a bare ModelConfig
+// with ID set to id if not explicitly listed under llm.models.
+func (c Config) ResolveModel(id string) ModelConfig {
+	id = strings.TrimSpace(id)
+	for _, m := range c.LLM.Models {
+		if strings.TrimSpace(m.ID) == id {
+			m.ID = id
+			m.Think = strings.TrimSpace(m.Think)
+			m.Tier = strings.TrimSpace(m.Tier)
+			return m
+		}
+	}
+	return ModelConfig{ID: id}
 }

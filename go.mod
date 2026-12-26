@@ -5,6 +5,7 @@ go 1.27.4
 require (
 	github.com/a-h/templ v0.3.1118
 	github.com/goccy/go-yaml v1.19.2
+	github.com/zendev-sh/goai v0.11.0
 )
 
 require (

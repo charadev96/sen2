@@ -1,6 +1,9 @@
 package sen
 
-import "fmt"
+import (
+	"fmt"
+	"io/fs"
+)
 
 // Meter is a display-oriented summary of an opponent's visible state.
 type Meter struct {
@@ -39,9 +42,10 @@ type Ticker interface {
 	Tick(ctx *Ctx)
 }
 
-// Portrait is optionally implemented by opponents that supply a portrait image
-// path for the UI. Implementations may vary the returned path based on current
-// combat state.
+// Portrait is optionally implemented by opponents that embed portrait images
+// inside their own package. Portrait returns the relative path within
+// PortraitFS for the current combat state (or "" if none).
 type Portrait interface {
 	Portrait() string
+	PortraitFS() fs.FS
 }

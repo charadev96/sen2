@@ -2,6 +2,7 @@ package registry
 
 import (
 	"fmt"
+	"io/fs"
 	"sort"
 	"sync"
 
@@ -10,20 +11,39 @@ import (
 )
 
 // Factory constructs a fresh default instance of an opponent.
-type Factory func() sen.Opponent
+type Factory = sen.Factory
+
+// Info holds static preview metadata for a registered opponent.
+type Info struct {
+	ID           string
+	Name         string
+	PortraitPath string
+}
 
 // Registry maps opponent IDs to constructors and supports loading serialized
 // opponent state from YAML.
 type Registry struct {
-	mu        sync.RWMutex
-	factories map[string]Factory
+	mu          sync.RWMutex
+	factories   map[string]Factory
+	portraitFSs map[string]fs.FS
 }
 
 // New returns an empty opponent registry.
 func New() *Registry {
 	return &Registry{
-		factories: make(map[string]Factory),
+		factories:   make(map[string]Factory),
+		portraitFSs: make(map[string]fs.FS),
 	}
+}
+
+// FromRegistered returns a Registry populated with every opponent registered
+// via sen.Register (typically from blank-imported opponent packages).
+func FromRegistered() *Registry {
+	r := New()
+	for id, f := range sen.Registered() {
+		_ = r.Register(id, f)
+	}
+	return r
 }
 
 // Register binds id to factory.
@@ -55,6 +75,33 @@ func (r *Registry) Create(id string) (sen.Opponent, error) {
 		return nil, fmt.Errorf("registry create: unknown opponent %q", id)
 	}
 	return factory(), nil
+}
+
+// PortraitFS returns the embedded portrait filesystem for opponent id, if it
+// implements sen.Portrait.
+func (r *Registry) PortraitFS(id string) (fs.FS, bool) {
+	r.mu.RLock()
+	cached, ok := r.portraitFSs[id]
+	r.mu.RUnlock()
+	if ok {
+		return cached, cached != nil
+	}
+
+	opp, err := r.Create(id)
+	if err != nil {
+		return nil, false
+	}
+
+	var fsys fs.FS
+	if p, ok := opp.(sen.Portrait); ok {
+		fsys = p.PortraitFS()
+	}
+
+	r.mu.Lock()
+	r.portraitFSs[id] = fsys
+	r.mu.Unlock()
+
+	return fsys, fsys != nil
 }
 
 // Load extracts the "id" field from raw YAML, constructs that opponent, and
@@ -94,4 +141,26 @@ func (r *Registry) IDs() []string {
 	}
 	sort.Strings(ids)
 	return ids
+}
+
+// ListInfo returns display metadata for all registered opponents in sorted ID order.
+func (r *Registry) ListInfo() []Info {
+	ids := r.IDs()
+	out := make([]Info, 0, len(ids))
+	for _, id := range ids {
+		opp, err := r.Create(id)
+		if err != nil {
+			continue
+		}
+		var portrait string
+		if p, ok := opp.(sen.Portrait); ok {
+			portrait = p.Portrait()
+		}
+		out = append(out, Info{
+			ID:           id,
+			Name:         opp.Name(),
+			PortraitPath: portrait,
+		})
+	}
+	return out
 }

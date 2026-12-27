@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/charadev96/sen2/internal/combat"
 	"github.com/charadev96/sen2/internal/save"
@@ -219,6 +220,71 @@ func TargetBadge(m sen.TargetMode) (string, string) {
 // FormatDiff renders a state change cleanly.
 func FormatDiff(c state.Change) string {
 	return fmt.Sprintf("%s %v→%v", c.Path, c.From, c.To)
+}
+
+// TextSpan is a segment of narration text, either plain prose or quoted dialogue.
+type TextSpan struct {
+	Text     string
+	Dialogue bool
+}
+
+// SplitDialogue splits narration text into alternating plain and quoted
+// dialogue spans. Both straight ("...") and curly (“...”) double quotes are
+// matched within the same paragraph; an unclosed quote stays plain text.
+func SplitDialogue(s string) []TextSpan {
+	if s == "" {
+		return nil
+	}
+
+	var spans []TextSpan
+	plainStart := 0
+	i := 0
+
+	for i < len(s) {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		var closeRune rune
+		switch r {
+		case '"':
+			closeRune = '"'
+		case '\u201c': // “
+			closeRune = '\u201d' // ”
+		default:
+			i += size
+			continue
+		}
+
+		// Find matching closing quote before end of line/paragraph.
+		j := i + size
+		end := -1
+		for j < len(s) {
+			cr, csize := utf8.DecodeRuneInString(s[j:])
+			if cr == '\n' {
+				break
+			}
+			if cr == closeRune {
+				end = j + csize
+				break
+			}
+			j += csize
+		}
+
+		if end == -1 {
+			i += size
+			continue
+		}
+
+		if i > plainStart {
+			spans = append(spans, TextSpan{Text: s[plainStart:i]})
+		}
+		spans = append(spans, TextSpan{Text: s[i:end], Dialogue: true})
+		i = end
+		plainStart = end
+	}
+
+	if plainStart < len(s) {
+		spans = append(spans, TextSpan{Text: s[plainStart:]})
+	}
+	return spans
 }
 
 // SummarizeTurn produces a compact summary string.

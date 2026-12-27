@@ -26,7 +26,7 @@ templ OpeningCard(matchID, opening string, canRewrite bool) {
 					}
 				</div>
 			</div>
-			<p class="turn-narration">{ opening }</p>
+			@narrationText(opening)
 		</article>
 	}
 }
@@ -66,7 +66,7 @@ templ TurnCard(t TurnView) {
 			</div>
 		</div>
 		if t.Delta.Narration != "" {
-			<p class="turn-narration">{ t.Delta.Narration }</p>
+			@narrationText(t.Delta.Narration)
 		}
 		<details class="delta">
 			<summary class="delta-summary">
@@ -149,6 +149,18 @@ templ PendingCard(matchID string, p *PendingView) {
 			</div>
 		</section>
 	}
+}
+
+templ narrationText(text string) {
+	<p class="turn-narration">
+		for _, span := range SplitDialogue(text) {
+			if span.Dialogue {
+				<span class="dialogue">{ span.Text }</span>
+			} else {
+				{ span.Text }
+			}
+		}
+	</p>
 }
 
 templ actionGroup(a combat.ActionDelta) {

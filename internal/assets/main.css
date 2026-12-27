@@ -327,8 +327,12 @@ button {
   margin: 0 0 0.75rem;
   font-size: 0.98rem;
   line-height: 1.65;
-  color: var(--text);
+  color: #a6a6b4;
   white-space: pre-line;
+}
+
+.turn-narration .dialogue {
+  color: #ffffff;
 }
 
 /* Collapsible mechanical delta under narration */

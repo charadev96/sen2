@@ -25,6 +25,7 @@ type Options struct {
 	BuildDir   string
 	Addr       string
 	LAN        bool
+	Test       bool
 	BuildOnly  bool
 	Stdout     io.Writer
 	Stderr     io.Writer
@@ -189,6 +190,18 @@ func Build(opts Options) (string, error) {
 	for _, sp := range specs {
 		if err := verifyPackage(buildDir, sp.pkgPath); err != nil {
 			return "", fmt.Errorf("verify opponent package %q: %w", sp.raw, err)
+		}
+	}
+
+	if opts.Test && len(specs) > 0 {
+		testArgs := make([]string, 0, len(specs)+1)
+		testArgs = append(testArgs, "test")
+		for _, sp := range specs {
+			testArgs = append(testArgs, sp.pkgPath)
+		}
+		log.Printf("sen2 launcher: testing %d opponent package(s)", len(specs))
+		if err := runGo(buildDir, opts.Stdout, opts.Stderr, testArgs...); err != nil {
+			return "", fmt.Errorf("test opponent packages: %w", err)
 		}
 	}
 

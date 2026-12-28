@@ -106,14 +106,14 @@ func Check(factory sen.Factory) []error {
 		}
 	}
 
-	// Portrait: if Portrait() returns a path, it must exist in PortraitFS().
+	// Portrait: if Portrait() returns a path, it must exist in AssetFS().
 	if p, ok := opp.(sen.Portrait); ok {
 		if rel := strings.TrimSpace(p.Portrait()); rel != "" {
-			fsys := p.PortraitFS()
+			fsys := p.AssetFS()
 			if fsys == nil {
-				addErr("Portrait() returned %q but PortraitFS() is nil", rel)
+				addErr("Portrait() returned %q but AssetFS() is nil", rel)
 			} else if _, err := fs.Stat(fsys, rel); err != nil {
-				addErr("Portrait() %q not found in PortraitFS(): %v", rel, err)
+				addErr("Portrait() %q not found in AssetFS(): %v", rel, err)
 			}
 		}
 	}

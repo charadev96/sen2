@@ -46,8 +46,8 @@ type Ticker interface {
 
 // Portrait is optionally implemented by opponents that embed portrait images
 // inside their own package. Portrait returns the relative path within
-// PortraitFS for the current combat state (or "" if none).
+// AssetFS for the current combat state (or "" if none).
 type Portrait interface {
 	Portrait() string
-	PortraitFS() fs.FS
+	AssetFS() fs.FS
 }

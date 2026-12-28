@@ -147,7 +147,7 @@ func (s *Server) handlePortrait(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	fsys, ok := s.reg.PortraitFS(id)
+	fsys, ok := s.reg.AssetFS(id)
 	if !ok {
 		http.NotFound(w, r)
 		return

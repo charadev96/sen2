@@ -23,16 +23,16 @@ type Info struct {
 // Registry maps opponent IDs to constructors and supports loading serialized
 // opponent state from YAML.
 type Registry struct {
-	mu          sync.RWMutex
-	factories   map[string]Factory
-	portraitFSs map[string]fs.FS
+	mu        sync.RWMutex
+	factories map[string]Factory
+	assetFSs  map[string]fs.FS
 }
 
 // New returns an empty opponent registry.
 func New() *Registry {
 	return &Registry{
-		factories:   make(map[string]Factory),
-		portraitFSs: make(map[string]fs.FS),
+		factories: make(map[string]Factory),
+		assetFSs:  make(map[string]fs.FS),
 	}
 }
 
@@ -77,11 +77,11 @@ func (r *Registry) Create(id string) (sen.Opponent, error) {
 	return factory(), nil
 }
 
-// PortraitFS returns the embedded portrait filesystem for opponent id, if it
+// AssetFS returns the embedded asset filesystem for opponent id, if it
 // implements sen.Portrait.
-func (r *Registry) PortraitFS(id string) (fs.FS, bool) {
+func (r *Registry) AssetFS(id string) (fs.FS, bool) {
 	r.mu.RLock()
-	cached, ok := r.portraitFSs[id]
+	cached, ok := r.assetFSs[id]
 	r.mu.RUnlock()
 	if ok {
 		return cached, cached != nil
@@ -94,11 +94,11 @@ func (r *Registry) PortraitFS(id string) (fs.FS, bool) {
 
 	var fsys fs.FS
 	if p, ok := opp.(sen.Portrait); ok {
-		fsys = p.PortraitFS()
+		fsys = p.AssetFS()
 	}
 
 	r.mu.Lock()
-	r.portraitFSs[id] = fsys
+	r.assetFSs[id] = fsys
 	r.mu.Unlock()
 
 	return fsys, fsys != nil

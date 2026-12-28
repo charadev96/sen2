@@ -796,7 +796,8 @@ func buildSide(lm *save.Loaded, side combat.Side) component.SideView {
 		meters[i] = component.MeterView{
 			ID:      mt.ID,
 			Display: mt.Display,
-			Changed: changed[strings.ToLower(mt.ID)],
+			Group:   mt.Group,
+			Changed: meterChanged(changed, mt),
 		}
 	}
 
@@ -808,12 +809,13 @@ func buildSide(lm *save.Loaded, side combat.Side) component.SideView {
 	}
 
 	return component.SideView{
-		Side:     side,
-		TabKey:   tabKey,
-		Label:    label,
-		Name:     opp.Name(),
-		Portrait: portraitURL(oppID, m.Portrait(side)),
-		Meters:   meters,
+		Side:      side,
+		TabKey:    tabKey,
+		Label:     label,
+		Name:      opp.Name(),
+		Portrait:  portraitURL(oppID, m.Portrait(side)),
+		Meters:    meters,
+		MeterCols: component.BuildMeterCols(meters),
 	}
 }
 
@@ -904,6 +906,26 @@ func portraitURL(oppID, relPath string) string {
 	return fmt.Sprintf("/opponents/%s/portrait/%s", url.PathEscape(oppID), clean)
 }
 
+func normalizeMeterKey(s string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "_", "")
+}
+
+func meterChanged(changed map[string]bool, mt sen.Meter) bool {
+	if len(changed) == 0 {
+		return false
+	}
+	id := strings.ToLower(strings.TrimSpace(mt.ID))
+	if changed[id] || changed[normalizeMeterKey(id)] {
+		return true
+	}
+	if g := strings.ToLower(strings.TrimSpace(mt.Group)); g != "" {
+		if changed[g+"."+id] || changed[normalizeMeterKey(g)+"."+normalizeMeterKey(id)] {
+			return true
+		}
+	}
+	return false
+}
+
 func changedMeterPaths(history []combat.TurnDelta, side combat.Side) map[string]bool {
 	out := make(map[string]bool)
 	if len(history) == 0 {
@@ -914,8 +936,10 @@ func changedMeterPaths(history []combat.TurnDelta, side combat.Side) map[string]
 	record := func(p string) {
 		key := strings.ToLower(p)
 		out[key] = true
+		out[normalizeMeterKey(key)] = true
 		if root, _, ok := strings.Cut(key, "."); ok {
 			out[root] = true
+			out[normalizeMeterKey(root)] = true
 		}
 	}
 

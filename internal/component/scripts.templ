@@ -71,7 +71,27 @@ script bootSen2UI() {
 	function setCommand(open) {
 		const app = getApp();
 		if (!app) return;
+		if (open) syncMetersHeight();
 		app.classList.toggle("is-command", open);
+	}
+
+	function syncMetersHeight() {
+		const drawer = document.getElementById("meters-drawer");
+		const layer = drawer && drawer.parentElement;
+		if (!drawer || !layer) return;
+		const totalH = layer.clientHeight;
+		if (totalH <= 0) return;
+
+		const tabs = drawer.querySelector(".meters-tabs");
+		const slide = document.getElementById("meter-slide-" + activeSide);
+		const content = slide && slide.querySelector(".meter-slide-content");
+		if (!content) return;
+
+		const baseH = totalH * 0.5;
+		const maxH = totalH * 0.7;
+		const neededH = (tabs ? tabs.offsetHeight : 0) + content.offsetHeight + 2;
+		const targetH = Math.min(maxH, Math.max(baseH, Math.ceil(neededH)));
+		layer.style.setProperty("--meters-h", targetH + "px");
 	}
 
 	function updateTabUI(side) {
@@ -79,6 +99,7 @@ script bootSen2UI() {
 		document.querySelectorAll(".meter-tab").forEach((btn) => {
 			btn.classList.toggle("is-active", btn.dataset.side === side);
 		});
+		syncMetersHeight();
 	}
 
 	function clearScrollLock() {
@@ -415,6 +436,8 @@ script bootSen2UI() {
 			clearScrollLock();
 			activeSide = "you";
 			updateTabUI("you");
+		} else {
+			syncMetersHeight();
 		}
 		if (freshFeed) {
 			scrollFeedToBottom(false);
@@ -424,6 +447,7 @@ script bootSen2UI() {
 	window.sen2UI = {
 		openCommand: () => {
 			ensureBound();
+			syncMetersHeight();
 			setCommand(true);
 		},
 		closeCommand: () => setCommand(false),
@@ -470,6 +494,8 @@ script bootSen2UI() {
 		});
 	});
 	observer.observe(document.body, { childList: true, subtree: true });
+
+	window.addEventListener("resize", syncMetersHeight, { passive: true });
 
 	document.addEventListener("keydown", (e) => {
 		if (e.key === "Escape") setCommand(false);

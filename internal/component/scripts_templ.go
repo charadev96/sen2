@@ -103,8 +103,8 @@ func copyNarration() templ.ComponentScript {
 
 func bootSen2UI() templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_bootSen2UI_47ac`,
-		Function: `function __templ_bootSen2UI_47ac(){if (window.__sen2UIBooted) return;
+		Name: `__templ_bootSen2UI_cae1`,
+		Function: `function __templ_bootSen2UI_cae1(){if (window.__sen2UIBooted) return;
 	window.__sen2UIBooted = true;
 
 	let activeSide = "you";
@@ -118,7 +118,27 @@ func bootSen2UI() templ.ComponentScript {
 	function setCommand(open) {
 		const app = getApp();
 		if (!app) return;
+		if (open) syncMetersHeight();
 		app.classList.toggle("is-command", open);
+	}
+
+	function syncMetersHeight() {
+		const drawer = document.getElementById("meters-drawer");
+		const layer = drawer && drawer.parentElement;
+		if (!drawer || !layer) return;
+		const totalH = layer.clientHeight;
+		if (totalH <= 0) return;
+
+		const tabs = drawer.querySelector(".meters-tabs");
+		const slide = document.getElementById("meter-slide-" + activeSide);
+		const content = slide && slide.querySelector(".meter-slide-content");
+		if (!content) return;
+
+		const baseH = totalH * 0.5;
+		const maxH = totalH * 0.7;
+		const neededH = (tabs ? tabs.offsetHeight : 0) + content.offsetHeight + 2;
+		const targetH = Math.min(maxH, Math.max(baseH, Math.ceil(neededH)));
+		layer.style.setProperty("--meters-h", targetH + "px");
 	}
 
 	function updateTabUI(side) {
@@ -126,6 +146,7 @@ func bootSen2UI() templ.ComponentScript {
 		document.querySelectorAll(".meter-tab").forEach((btn) => {
 			btn.classList.toggle("is-active", btn.dataset.side === side);
 		});
+		syncMetersHeight();
 	}
 
 	function clearScrollLock() {
@@ -462,6 +483,8 @@ func bootSen2UI() templ.ComponentScript {
 			clearScrollLock();
 			activeSide = "you";
 			updateTabUI("you");
+		} else {
+			syncMetersHeight();
 		}
 		if (freshFeed) {
 			scrollFeedToBottom(false);
@@ -471,6 +494,7 @@ func bootSen2UI() templ.ComponentScript {
 	window.sen2UI = {
 		openCommand: () => {
 			ensureBound();
+			syncMetersHeight();
 			setCommand(true);
 		},
 		closeCommand: () => setCommand(false),
@@ -518,14 +542,16 @@ func bootSen2UI() templ.ComponentScript {
 	});
 	observer.observe(document.body, { childList: true, subtree: true });
 
+	window.addEventListener("resize", syncMetersHeight, { passive: true });
+
 	document.addEventListener("keydown", (e) => {
 		if (e.key === "Escape") setCommand(false);
 	});
 
 	ensureBound();
 }`,
-		Call:       templ.SafeScript(`__templ_bootSen2UI_47ac`),
-		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_47ac`),
+		Call:       templ.SafeScript(`__templ_bootSen2UI_cae1`),
+		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_cae1`),
 	}
 }
 

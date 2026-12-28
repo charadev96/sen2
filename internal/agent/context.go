@@ -732,7 +732,11 @@ func metersMap(opp sen.Opponent) map[string]string {
 	ms := opp.Meters()
 	out := make(map[string]string, len(ms))
 	for _, m := range ms {
-		out[m.ID] = m.Display
+		key := m.ID
+		if g := strings.TrimSpace(m.Group); g != "" {
+			key = g + "." + m.ID
+		}
+		out[key] = m.Display
 	}
 	return out
 }

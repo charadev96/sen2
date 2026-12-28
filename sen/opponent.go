@@ -6,9 +6,11 @@ import (
 )
 
 // Meter is a display-oriented summary of an opponent's visible state.
+// Meters sharing a non-empty Group are rendered together in a single card.
 type Meter struct {
 	ID      string `yaml:"id"`
 	Display string `yaml:"display"`
+	Group   string `yaml:"group,omitempty"`
 }
 
 // Display formats a value as a meter display string.

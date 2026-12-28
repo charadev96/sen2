@@ -61,19 +61,135 @@ type PageData struct {
 
 // SideView describes one combatant's portrait and meter panel.
 type SideView struct {
-	Side     combat.Side
-	TabKey   string // "foe" or "you"
-	Label    string // "FOE" or "YOU"
-	Name     string
-	Portrait string
-	Meters   []MeterView
+	Side      combat.Side
+	TabKey    string // "foe" or "you"
+	Label     string // "FOE" or "YOU"
+	Name      string
+	Portrait  string
+	Meters    []MeterView
+	MeterCols [2][]MeterCardView
 }
 
-// MeterView is a single meter cell in the 2-column grid.
+// MeterView is a single meter entry.
 type MeterView struct {
 	ID      string
 	Display string
+	Group   string
 	Changed bool
+}
+
+// MeterCardView is either a standalone meter (Group == "", one item, Span 1)
+// or a grouped card of 2+ meters stacked top-to-bottom within one column and
+// sized to an exact integer multiple of the standalone meter row height.
+type MeterCardView struct {
+	Group      string
+	Items      []MeterView
+	Span       int
+	HasChanged bool
+	AllChanged bool
+}
+
+// BuildMeterCols groups meters by non-empty Group (at first appearance,
+// preserving item order), demotes single-item groups to standalone meters,
+// assigns each card an aligned row span, and splits cards into two columns
+// flowing top-to-bottom first, then left-to-right.
+func BuildMeterCols(meters []MeterView) [2][]MeterCardView {
+	if len(meters) == 0 {
+		return [2][]MeterCardView{}
+	}
+
+	cards := make([]MeterCardView, 0, len(meters))
+	groupIdx := make(map[string]int)
+	for _, m := range meters {
+		g := strings.TrimSpace(m.Group)
+		if g == "" {
+			cards = append(cards, MeterCardView{
+				Items:      []MeterView{m},
+				HasChanged: m.Changed,
+			})
+			continue
+		}
+		if idx, ok := groupIdx[g]; ok {
+			cards[idx].Items = append(cards[idx].Items, m)
+			if m.Changed {
+				cards[idx].HasChanged = true
+			}
+		} else {
+			groupIdx[g] = len(cards)
+			cards = append(cards, MeterCardView{
+				Group:      g,
+				Items:      []MeterView{m},
+				HasChanged: m.Changed,
+			})
+		}
+	}
+
+	for i := range cards {
+		c := &cards[i]
+		if c.Group != "" && len(c.Items) < 2 {
+			c.Group = ""
+		}
+		allChanged := len(c.Items) > 0
+		for _, m := range c.Items {
+			if !m.Changed {
+				allChanged = false
+				break
+			}
+		}
+		c.AllChanged = allChanged
+		if c.Group == "" {
+			c.Span = 1
+		} else {
+			c.Span = groupSpan(len(c.Items))
+		}
+	}
+
+	if len(cards) == 1 {
+		return [2][]MeterCardView{cards, nil}
+	}
+
+	prefix := make([]int, len(cards)+1)
+	for i, c := range cards {
+		prefix[i+1] = prefix[i] + c.Span
+	}
+	total := prefix[len(cards)]
+
+	bestSplit := 1
+	bestMax := max(prefix[1], total-prefix[1])
+	bestLeftHeavy := prefix[1] >= total-prefix[1]
+
+	for split := 2; split < len(cards); split++ {
+		ls := prefix[split]
+		rs := total - ls
+		m := max(ls, rs)
+		leftHeavy := ls >= rs
+		if m < bestMax || (m == bestMax && leftHeavy && !bestLeftHeavy) {
+			bestSplit = split
+			bestMax = m
+			bestLeftHeavy = leftHeavy
+		}
+	}
+
+	return [2][]MeterCardView{
+		cards[:bestSplit],
+		cards[bestSplit:],
+	}
+}
+
+// groupSpan returns the grid row span for a grouped card with n >= 2 items so
+// its total height matches an exact integer number of standalone meter rows
+// (with --meter-unit: 2.25rem, --meter-gap: 0.4rem, header+borders ~1.36rem).
+// Yields: 2 items -> 2 rows, 3-4 items -> 3 rows, 5-6 items -> 4 rows.
+func groupSpan(n int) int {
+	span := (145*n + 176 + 264) / 265
+	return max(2, span)
+}
+
+func meterDOMID(tabKey string, m MeterView) string {
+	if g := strings.TrimSpace(m.Group); g != "" {
+		return "meter-" + tabKey + "-" + g + "-" + m.ID
+	}
+	return "meter-" + tabKey + "-" + m.ID
 }
 
 // ActionView describes an action entry in the bottom action sheet.

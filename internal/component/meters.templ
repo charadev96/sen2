@@ -49,10 +49,33 @@ templ MeterSlide(side SideView) {
 			<div class="meter-slide-content">
 				<h2 class="portrait-name">{ side.Name }</h2>
 				<div class="meter-grid">
-					for _, m := range side.Meters {
-						<div id={ "meter-" + side.TabKey + "-" + m.ID } class={ "meter-cell", templ.KV("is-changed", m.Changed) }>
-							<span class="meter-id">{ m.ID }</span>
-							<span class="meter-val">{ m.Display }</span>
+					for _, col := range side.MeterCols {
+						<div class="meter-col">
+							for _, card := range col {
+								if card.Group != "" {
+									<div
+										class={ "meter-group", templ.KV("is-changed", card.AllChanged), templ.KV("has-changed", card.HasChanged && !card.AllChanged) }
+										style={ templ.SafeCSS(fmt.Sprintf("--span:%d;", card.Span)) }
+									>
+										<div class="meter-group-head">{ card.Group }</div>
+										<div class="meter-group-items">
+											for _, m := range card.Items {
+												<div id={ meterDOMID(side.TabKey, m) } class={ "meter-row", templ.KV("is-changed", m.Changed) }>
+													<span class="meter-id">{ m.ID }</span>
+													<span class="meter-val">{ m.Display }</span>
+												</div>
+											}
+										</div>
+									</div>
+								} else {
+									for _, m := range card.Items {
+										<div id={ meterDOMID(side.TabKey, m) } class={ "meter-cell", templ.KV("is-changed", m.Changed) }>
+											<span class="meter-id">{ m.ID }</span>
+											<span class="meter-val">{ m.Display }</span>
+										</div>
+									}
+								}
+							}
 						</div>
 					}
 				</div>

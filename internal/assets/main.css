@@ -576,7 +576,10 @@ button {
 .command-layer {
   position: absolute;
   inset: 0;
+  display: flex;
+  flex-direction: column;
   pointer-events: none;
+  overflow: hidden;
   z-index: 10;
 }
 
@@ -584,19 +587,20 @@ button {
   pointer-events: auto;
 }
 
-/* Top Drawer: Portrait + 10+ Meters (46% height) */
+/* Top Drawer: Portrait + Meters (base 50%, expands to fit content) */
 .meters-drawer {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 46%;
+  position: relative;
+  flex: 0 0 var(--meters-h, 50%);
+  min-height: 50%;
+  max-height: 70%;
   display: flex;
   flex-direction: column;
   background: var(--bg);
   border-bottom: 1px solid var(--border);
   transform: translateY(-102%);
-  transition: transform var(--sheet-dur) var(--ease-sheet);
+  transition:
+    transform var(--sheet-dur) var(--ease-sheet),
+    flex-basis 200ms var(--ease-sheet);
   overflow: hidden;
 }
 
@@ -745,7 +749,6 @@ button {
 }
 
 .meter-slide-content {
-  min-height: 100%;
   padding: 0.9rem 0.85rem 0.85rem;
   display: flex;
   flex-direction: column;
@@ -766,19 +769,30 @@ button {
   text-align: right;
 }
 
-/* 10+ meters dense 2-col translucent grid */
+/* 10+ meters dense 2-col translucent grid (top-bottom, then left-right) */
 .meter-grid {
+  --meter-unit: 2.25rem;
+  --meter-gap: 0.4rem;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.4rem;
+  gap: var(--meter-gap);
+  align-items: start;
+}
+
+.meter-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--meter-gap);
 }
 
 .meter-cell {
+  height: var(--meter-unit);
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.4rem;
-  padding: 0.42rem 0.6rem;
+  padding: 0 0.6rem;
   border-radius: 7px;
   border: 1px solid var(--border-subtle);
   background: rgba(12, 12, 16, 0.72);
@@ -788,13 +802,76 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.meter-cell.is-changed {
+.meter-cell.is-changed,
+.meter-group.is-changed {
   border-color: rgba(212, 178, 106, 0.45);
   background: rgba(26, 22, 16, 0.78);
 }
 
+.meter-group {
+  height: calc(var(--span) * var(--meter-unit) + (var(--span) - 1) * var(--meter-gap));
+  display: flex;
+  flex-direction: column;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 12, 16, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.meter-group.has-changed {
+  border-color: rgba(212, 178, 106, 0.34);
+}
+
+.meter-group-head {
+  flex: 0 0 auto;
+  padding: 0.24rem 0.6rem 0.2rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meter-group.is-changed .meter-group-head {
+  color: var(--accent-warn);
+  border-bottom-color: rgba(212, 178, 106, 0.22);
+}
+
+.meter-group-items {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.meter-row {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0 0.6rem;
+}
+
+.meter-group:not(.is-changed) .meter-row.is-changed {
+  background: rgba(212, 178, 106, 0.11);
+  box-shadow: inset 2px 0 0 rgba(212, 178, 106, 0.7);
+}
+
 .meter-id {
+  min-width: 0;
   font-size: 0.74rem;
+  line-height: 1.2;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-muted);
@@ -804,24 +881,26 @@ button {
 }
 
 .meter-val {
+  flex: 0 0 auto;
   font-size: 0.86rem;
+  line-height: 1.2;
   font-weight: 500;
   color: var(--text);
   white-space: nowrap;
 }
 
 .meter-cell.is-changed .meter-id,
-.meter-cell.is-changed .meter-val {
+.meter-cell.is-changed .meter-val,
+.meter-row.is-changed .meter-id,
+.meter-row.is-changed .meter-val {
   color: var(--accent-warn);
 }
 
-/* Bottom Sheet: Actions & Target Picker (54% height) */
+/* Bottom Sheet: Actions & Target Picker (base 50%, yields space if meters expand) */
 .action-sheet {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 54%;
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--surface);

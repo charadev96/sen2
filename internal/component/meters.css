@@ -1,0 +1,323 @@
+/* Command Mode: Dual Sliding Drawers (Top Meters+Portrait / Bottom Actions) */
+.command-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 10;
+}
+
+.app.is-command .command-layer {
+  pointer-events: auto;
+}
+
+/* Top Drawer: Portrait + Meters (base 50%, expands to fit content) */
+.meters-drawer {
+  position: relative;
+  flex: 0 0 var(--meters-h, 50%);
+  min-height: 50%;
+  max-height: 70%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  transform: translateY(-102%);
+  transition:
+    transform var(--sheet-dur) var(--ease-sheet),
+    flex-basis 200ms var(--ease-sheet);
+  overflow: hidden;
+}
+
+.app.is-command .meters-drawer {
+  transform: translateY(0);
+}
+
+.meters-tabs {
+  position: relative;
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: 34px 1fr 1fr 34px;
+  align-items: stretch;
+  padding: env(safe-area-inset-top, 0px) 0.65rem 0;
+  border-bottom: 1px solid var(--border);
+  background: rgba(10, 10, 12, 0.94);
+  z-index: 4;
+}
+
+.meter-tab {
+  position: relative;
+  padding: 0.72rem 0.5rem;
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  text-align: center;
+  transition: color 160ms ease;
+}
+
+.meter-tab[data-side="you"] {
+  grid-column: 2;
+}
+
+.meter-tab[data-side="foe"] {
+  grid-column: 3;
+}
+
+.meter-tab.is-active {
+  color: var(--text);
+}
+
+.meter-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: -1px;
+  height: 2px;
+  background: var(--text);
+}
+
+.meter-tab-count {
+  font-weight: 500;
+  color: var(--text-dim);
+  margin-left: 0.25rem;
+}
+
+.drawer-close {
+  grid-column: 4;
+  align-self: center;
+  justify-self: center;
+  width: 32px;
+  height: 32px;
+  margin-block: 0.2rem;
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  border-radius: 6px;
+  font-size: 0.95rem;
+}
+
+.drawer-close:active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Horizontal swipeable FOE <-> YOU track */
+.meter-track {
+  flex: 1 1 auto;
+  display: flex;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.meter-track::-webkit-scrollbar {
+  display: none;
+}
+
+.meter-slide {
+  position: relative;
+  flex: 0 0 100%;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  scroll-snap-align: start;
+  scroll-snap-stop: always;
+  background: var(--bg);
+}
+
+/* Fixed full-bleed blended portrait backdrop per slide */
+.portrait-backdrop {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.portrait-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 15%;
+  opacity: 0.72;
+  filter: contrast(1.06) saturate(0.88);
+  display: block;
+}
+
+.portrait-vignette {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 50% 22%, rgba(10, 10, 12, 0.08) 0%, rgba(10, 10, 12, 0.65) 75%),
+    linear-gradient(
+      to bottom,
+      rgba(10, 10, 12, 0.22) 0%,
+      rgba(10, 10, 12, 0.35) 32%,
+      rgba(10, 10, 12, 0.84) 64%,
+      rgba(10, 10, 12, 0.98) 92%
+    );
+}
+
+/* Scrollable foreground sitting cleanly below the tab bar */
+.meter-slide-scroll {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+.meter-slide-content {
+  padding: 0.9rem 0.85rem 0.85rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0.55rem;
+}
+
+.portrait-name {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: var(--text);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+}
+
+.meter-slide[data-slide="foe"] .portrait-name {
+  text-align: right;
+}
+
+/* 10+ meters dense 2-col translucent grid (top-bottom, then left-right) */
+.meter-grid {
+  --meter-unit: 2.25rem;
+  --meter-gap: 0.4rem;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--meter-gap);
+  align-items: start;
+}
+
+.meter-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--meter-gap);
+}
+
+.meter-cell {
+  height: var(--meter-unit);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0 0.6rem;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 12, 16, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.meter-cell.is-changed,
+.meter-group.is-changed {
+  border-color: rgba(212, 178, 106, 0.45);
+  background: rgba(26, 22, 16, 0.78);
+}
+
+.meter-group {
+  height: calc(var(--span) * var(--meter-unit) + (var(--span) - 1) * var(--meter-gap));
+  display: flex;
+  flex-direction: column;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(12, 12, 16, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+}
+
+.meter-group.has-changed {
+  border-color: rgba(212, 178, 106, 0.34);
+}
+
+.meter-group-head {
+  flex: 0 0 auto;
+  padding: 0.24rem 0.6rem 0.2rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 0.62rem;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meter-group.is-changed .meter-group-head {
+  color: var(--accent-warn);
+  border-bottom-color: rgba(212, 178, 106, 0.22);
+}
+
+.meter-group-items {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.meter-row {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0 0.6rem;
+}
+
+.meter-group:not(.is-changed) .meter-row.is-changed {
+  background: rgba(212, 178, 106, 0.11);
+  box-shadow: inset 2px 0 0 rgba(212, 178, 106, 0.7);
+}
+
+.meter-id {
+  min-width: 0;
+  font-size: 0.74rem;
+  line-height: 1.2;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meter-val {
+  flex: 0 0 auto;
+  font-size: 0.86rem;
+  line-height: 1.2;
+  font-weight: 500;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.meter-cell.is-changed .meter-id,
+.meter-cell.is-changed .meter-val,
+.meter-row.is-changed .meter-id,
+.meter-row.is-changed .meter-val {
+  color: var(--accent-warn);
+}

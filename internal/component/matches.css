@@ -1,0 +1,231 @@
+.new-match-card {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 1rem;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  background: rgba(18, 18, 22, 0.55);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.88rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.new-match-card:active {
+  border-color: var(--accent-focus);
+  background: var(--surface-2);
+}
+
+.match-card {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.match-card-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.match-card-bg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
+  opacity: 0.24;
+  filter: saturate(0.8);
+}
+
+.match-card-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, rgba(18, 18, 22, 0.94) 30%, rgba(18, 18, 22, 0.55) 100%);
+}
+
+.match-card-link {
+  position: relative;
+  z-index: 1;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.95rem 0.75rem 0.95rem 1rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.match-card-link:active {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.match-delete {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 42px;
+  display: grid;
+  place-items: center;
+  border-left: 1px solid rgba(255, 255, 255, 0.06);
+  color: var(--text-dim);
+  font-size: 0.86rem;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.match-delete:active {
+  color: var(--accent-bad);
+  background: rgba(217, 107, 107, 0.12);
+}
+
+.match-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.match-card-title {
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.match-card-vs {
+  font-weight: 400;
+  color: var(--text-dim);
+  margin-inline: 0.25rem;
+}
+
+.match-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* New Match Form */
+.new-match-form {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.side-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  margin-bottom: 0.8rem;
+}
+
+.side-section-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.opponent-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.opponent-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 96px;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.opponent-card input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.opponent-card:has(input:checked) {
+  border-color: var(--text);
+  background: var(--surface-2);
+}
+
+.opponent-card-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.opponent-card-bg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 18%;
+  opacity: 0.5;
+}
+
+.opponent-card-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(10, 10, 12, 0.15) 0%, rgba(10, 10, 12, 0.92) 90%);
+}
+
+.opponent-card-info {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.95);
+}
+
+.opponent-card-name {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.opponent-card-id {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.new-match-footer {
+  flex: 0 0 auto;
+  padding: 0.75rem 1rem calc(env(safe-area-inset-bottom, 0px) + 0.85rem);
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.new-match-footer .commit-btn {
+  width: 100%;
+  padding: 0.8rem 1rem;
+}

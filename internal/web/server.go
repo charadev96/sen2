@@ -115,6 +115,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) routes() {
+	s.mux.Handle("GET /assets/main.css", component.StylesHandler())
 	s.mux.Handle("GET /assets/", assets.Handler())
 	s.mux.HandleFunc("GET /opponents/{id}/portrait/{path...}", s.handlePortrait)
 

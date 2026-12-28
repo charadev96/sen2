@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-//go:embed main.css htmx.min.js fonts/*
+//go:embed htmx.min.js fonts/*
 var FS embed.FS
 
 var etags = buildETags()

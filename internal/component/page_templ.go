@@ -137,7 +137,13 @@ func AppShell(data PageData) templ.Component {
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}
-		templ_7745c5c3_Err = OpeningCard(data.MatchID, data.Opening, data.NarratorEnabled && data.Pending == nil).Render(ctx, templ_7745c5c3_Buffer)
+		if data.OpeningAllowed && len(data.Turns) == 0 {
+			templ_7745c5c3_Err = OpeningPremise(data.MatchID, data.OpeningPrompt, data.Pending != nil).Render(ctx, templ_7745c5c3_Buffer)
+			if templ_7745c5c3_Err != nil {
+				return templ_7745c5c3_Err
+			}
+		}
+		templ_7745c5c3_Err = OpeningCard(data.MatchID, data.Opening, data.NarratorEnabled && data.Pending == nil && (!data.OpeningAllowed || len(data.Turns) > 0)).Render(ctx, templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

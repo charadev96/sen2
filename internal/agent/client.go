@@ -111,7 +111,8 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 }
 
 // NarrateOpening generates an optional Turn 0 opening scene for a new match.
-func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, foeID string) (string, error) {
+// userPrompt is an optional user-supplied scene outline, included only if non-empty.
+func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, foeID, userPrompt string) (string, error) {
 	if !c.NarratorEnabled() {
 		return "", nil
 	}
@@ -121,8 +122,8 @@ func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, 
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := buildNarratorSystem(c.cfg.Narrator.Context.System)
-	msgs := appendPostMessages(buildOpeningMessages(m, playerID, foeID), c.cfg.Narrator.Context.Post)
+	sys := buildOpeningSystem(c.cfg.Narrator.Context.System, c.cfg.Narrator.Context.Opening)
+	msgs := appendPostMessages(buildOpeningMessages(m, playerID, foeID, userPrompt), c.cfg.Narrator.Context.Post)
 
 	callOpts := append([]goai.Option{
 		goai.WithSystem(sys),
@@ -147,7 +148,7 @@ func (c *Client) NarrateTurn(
 	ctx context.Context,
 	m *combat.Match,
 	playerID, foeID string,
-	opening string,
+	opening, openingPrompt string,
 	turnNum int,
 	postPlayer, postFoe sen.Opponent,
 ) (string, error) {
@@ -170,6 +171,7 @@ func (c *Client) NarrateTurn(
 		playerID,
 		foeID,
 		opening,
+		openingPrompt,
 		turnNum,
 		c.cfg.Narrator.Context.Messages,
 		c.cfg.Narrator.Context.Deltas,

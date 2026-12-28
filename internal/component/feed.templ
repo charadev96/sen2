@@ -8,6 +8,29 @@ import (
 	"github.com/charadev96/sen2/sen"
 )
 
+templ OpeningPremise(matchID, prompt string, disabled bool) {
+	<form
+		class="turn-card"
+		hx-post={ "/matches/" + matchID + "/opening/generate" }
+		hx-target="#app"
+		hx-swap="outerSync"
+	>
+		<div class="turn-card-head">
+			<span>Premise</span>
+			<div class="turn-card-actions">
+				<button type="submit" class="turn-btn" disabled?={ disabled }>Write</button>
+			</div>
+		</div>
+		<textarea
+			name="prompt"
+			class="opening-premise-input"
+			rows="3"
+			placeholder="Optional scene setup, setting, or tone..."
+			disabled?={ disabled }
+		>{ prompt }</textarea>
+	</form>
+}
+
 templ OpeningCard(matchID, opening string, canRewrite bool) {
 	if opening != "" {
 		<article class="turn-card">

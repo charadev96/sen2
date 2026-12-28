@@ -28,7 +28,10 @@ templ AppShell(data PageData) {
 		</header>
 		<section id="feed" class="feed" aria-label="Combat narration">
 			<div id="feed-list">
-				@OpeningCard(data.MatchID, data.Opening, data.NarratorEnabled && data.Pending == nil)
+				if data.OpeningAllowed && len(data.Turns) == 0 {
+					@OpeningPremise(data.MatchID, data.OpeningPrompt, data.Pending != nil)
+				}
+				@OpeningCard(data.MatchID, data.Opening, data.NarratorEnabled && data.Pending == nil && (!data.OpeningAllowed || len(data.Turns) > 0))
 				for _, t := range data.Turns {
 					@TurnCard(t)
 				}

@@ -48,28 +48,30 @@ type Sides struct {
 
 // Record is the on-disk YAML representation of a saved match.
 type Record struct {
-	Date    time.Time          `yaml:"date"`
-	Seed    uint64             `yaml:"seed"`
-	Opening string             `yaml:"opening,omitempty"`
-	Initial Sides              `yaml:"initial"`
-	Current *Sides             `yaml:"current,omitempty"`
-	States  []Sides            `yaml:"states,omitempty"`
-	Turns   []combat.TurnDelta `yaml:"turns,omitempty"`
-	Pending *PendingFailure    `yaml:"pending,omitempty"`
+	Date          time.Time          `yaml:"date"`
+	Seed          uint64             `yaml:"seed"`
+	Opening       string             `yaml:"opening,omitempty"`
+	OpeningPrompt string             `yaml:"opening_prompt,omitempty"`
+	Initial       Sides              `yaml:"initial"`
+	Current       *Sides             `yaml:"current,omitempty"`
+	States        []Sides            `yaml:"states,omitempty"`
+	Turns         []combat.TurnDelta `yaml:"turns,omitempty"`
+	Pending       *PendingFailure    `yaml:"pending,omitempty"`
 }
 
 // Loaded binds a live combat.Match to its save file identity, snapshots, and
 // any persisted failure state.
 type Loaded struct {
-	ID       string
-	Date     time.Time
-	Opening  string
-	PlayerID string
-	FoeID    string
-	Initial  Sides
-	States   []Sides
-	Pending  *PendingFailure
-	Match    *combat.Match
+	ID            string
+	Date          time.Time
+	Opening       string
+	OpeningPrompt string
+	PlayerID      string
+	FoeID         string
+	Initial       Sides
+	States        []Sides
+	Pending       *PendingFailure
+	Match         *combat.Match
 }
 
 // Summary is a lightweight overview of a saved match for the match list screen.
@@ -227,15 +229,16 @@ func (s *Store) Load(id string) (*Loaded, error) {
 	m.Restore(player, foe, len(rec.Turns), rec.Turns)
 
 	return &Loaded{
-		ID:       id,
-		Date:     rec.Date,
-		Opening:  rec.Opening,
-		PlayerID: playerID,
-		FoeID:    foeID,
-		Initial:  rec.Initial,
-		States:   rec.States,
-		Pending:  rec.Pending,
-		Match:    m,
+		ID:            id,
+		Date:          rec.Date,
+		Opening:       rec.Opening,
+		OpeningPrompt: rec.OpeningPrompt,
+		PlayerID:      playerID,
+		FoeID:         foeID,
+		Initial:       rec.Initial,
+		States:        rec.States,
+		Pending:       rec.Pending,
+		Match:         m,
 	}, nil
 }
 
@@ -324,10 +327,11 @@ func (s *Store) Save(lm *Loaded) error {
 	}
 
 	rec := Record{
-		Date:    lm.Date,
-		Seed:    lm.Match.Seed,
-		Opening: lm.Opening,
-		Initial: lm.Initial,
+		Date:          lm.Date,
+		Seed:          lm.Match.Seed,
+		Opening:       lm.Opening,
+		OpeningPrompt: lm.OpeningPrompt,
+		Initial:       lm.Initial,
 		Current: &Sides{
 			Player: yaml.RawMessage(pCur),
 			Foe:    yaml.RawMessage(fCur),

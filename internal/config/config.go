@@ -63,6 +63,7 @@ type NarratorConfig struct {
 // NarratorContext configures the multi-turn context window for the narrator.
 type NarratorContext struct {
 	System   string     `yaml:"system"`
+	Opening  string     `yaml:"opening,omitempty"`
 	Messages int        `yaml:"messages"`
 	Deltas   int        `yaml:"deltas"`
 	Post     PostPrompt `yaml:"post,omitempty"`

@@ -132,6 +132,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /matches/{id}/pending/skip", s.handlePendingSkip)
 	s.mux.HandleFunc("POST /matches/{id}/pending/revert", s.handlePendingRevert)
 
+	s.mux.HandleFunc("POST /matches/{id}/opening/generate", s.handleOpeningGenerate)
 	s.mux.HandleFunc("POST /matches/{id}/opening/rewrite", s.handleOpeningRewrite)
 	s.mux.HandleFunc("POST /matches/{id}/turns/{turn}/rewrite", s.handleTurnRewrite)
 	s.mux.HandleFunc("POST /matches/{id}/turns/{turn}/revert", s.handleTurnRevert)
@@ -206,21 +207,6 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = component.NewMatchPage(data).Render(r.Context(), w)
 		return
-	}
-
-	if s.agents.OpeningEnabled() {
-		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID)
-		if oerr != nil {
-			lm.Pending = &save.PendingFailure{
-				Kind:  save.FailureOpening,
-				Error: oerr.Error(),
-			}
-		} else {
-			lm.Opening = text
-		}
-		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save opening for match %q: %v", lm.ID, serr)
-		}
 	}
 
 	s.mu.Lock()
@@ -392,7 +378,7 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case save.FailureNarrator:
-		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.Opening, p.Turn, nil, nil)
+		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, p.Turn, nil, nil)
 		if nerr != nil {
 			p.Error = nerr.Error()
 		} else {
@@ -406,7 +392,7 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case save.FailureOpening:
-		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID)
+		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
 		if oerr != nil {
 			p.Error = oerr.Error()
 		} else {
@@ -533,6 +519,45 @@ func (s *Server) handlePendingRevert(w http.ResponseWriter, r *http.Request) {
 	s.renderAppShell(w, r, lm)
 }
 
+func (s *Server) handleOpeningGenerate(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	if !s.agents.OpeningEnabled() || len(lm.Match.History) > 0 || lm.Pending != nil {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	lm.OpeningPrompt = strings.TrimSpace(r.FormValue("prompt"))
+
+	text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
+	if oerr != nil {
+		lm.Pending = &save.PendingFailure{
+			Kind:  save.FailureOpening,
+			Error: oerr.Error(),
+		}
+	} else {
+		lm.Opening = text
+		lm.Pending = nil
+	}
+	if serr := s.store.Save(lm); serr != nil {
+		log.Printf("save opening %q: %v", lm.ID, serr)
+	}
+	s.renderAppShell(w, r, lm)
+}
+
 func (s *Server) handleOpeningRewrite(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.getSession(r.PathValue("id"))
 	if err != nil {
@@ -650,7 +675,7 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 		return
 	}
 
-	text, nerr := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, m.Turn, nil, nil)
+	text, nerr := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, m.Turn, nil, nil)
 	if nerr != nil {
 		lm.Pending = &save.PendingFailure{
 			Kind:  save.FailureNarrator,
@@ -679,7 +704,7 @@ func (s *Server) runSequentialRewriteLocked(
 	m := lm.Match
 
 	if startAt == 0 {
-		text, err := s.agents.NarrateOpening(ctx, m, lm.PlayerID, lm.FoeID)
+		text, err := s.agents.NarrateOpening(ctx, m, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
 		if err != nil {
 			lm.Pending = &save.PendingFailure{
 				Kind:             save.FailureRewrite,
@@ -700,7 +725,7 @@ func (s *Server) runSequentialRewriteLocked(
 
 	for k := startAt; k <= len(m.History); k++ {
 		postYou, postFoe := s.snapshotOpponents(lm, k)
-		text, err := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, k, postYou, postFoe)
+		text, err := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, k, postYou, postFoe)
 		if err != nil {
 			lm.Pending = &save.PendingFailure{
 				Kind:             save.FailureRewrite,
@@ -796,6 +821,8 @@ func (s *Server) buildPageData(lm *save.Loaded) component.PageData {
 		Turn:            m.Turn,
 		Outcome:         m.Outcome,
 		Opening:         lm.Opening,
+		OpeningPrompt:   lm.OpeningPrompt,
+		OpeningAllowed:  s.agents.OpeningEnabled(),
 		NarratorEnabled: narrEnabled,
 		Pending:         component.BuildPendingView(lm.Pending),
 		Player:          buildSide(lm, combat.SidePlayer),

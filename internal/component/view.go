@@ -51,6 +51,8 @@ type PageData struct {
 	Turn            int
 	Outcome         combat.Outcome
 	Opening         string
+	OpeningPrompt   string
+	OpeningAllowed  bool
 	NarratorEnabled bool
 	Pending         *PendingView
 	Player          SideView

@@ -200,8 +200,9 @@ func (s narratorTurnStubJSON) MarshalJSON() ([]byte, error) {
 type openingJSON struct {
 	Turn       int                          `json:"turn"`
 	Event      string                       `json:"event"`
+	Prompt     string                       `json:"prompt,omitempty"`
 	Combatants map[string]profileJSON       `json:"combatants"`
-	State      map[string]map[string]string `json:"state"`
+	State      map[string]map[string]string `json:"state,omitempty"`
 }
 
 type targetOptionJSON struct {
@@ -265,6 +266,23 @@ func buildNarratorSystem(basePrompt string) string {
 	if s := strings.TrimSpace(basePrompt); s != "" {
 		b.WriteString("\n\n")
 		b.WriteString(s)
+	}
+	return b.String()
+}
+
+func buildOpeningSystem(basePrompt, openingPrompt string) string {
+	var b strings.Builder
+	b.WriteString("<role>\n")
+	b.WriteString("You are narrating the opening of a simultaneous-turn duel.\n")
+	b.WriteString("Establish the scene and combatants before the first exchange.\n")
+	b.WriteString("</role>")
+	if s := strings.TrimSpace(basePrompt); s != "" {
+		b.WriteString("\n\n")
+		b.WriteString(s)
+	}
+	if o := strings.TrimSpace(openingPrompt); o != "" {
+		b.WriteString("\n\n")
+		b.WriteString(o)
 	}
 	return b.String()
 }
@@ -390,21 +408,25 @@ func narratorCombatants(m *combat.Match, pID, fID string) map[string]profileJSON
 	}
 }
 
-func buildOpeningPayload(m *combat.Match, pID, fID string) openingJSON {
-	return openingJSON{
+func buildOpeningPayload(m *combat.Match, pID, fID, userPrompt string, includeState bool) openingJSON {
+	out := openingJSON{
 		Turn:       0,
 		Event:      "opening",
+		Prompt:     strings.TrimSpace(userPrompt),
 		Combatants: narratorCombatants(m, pID, fID),
-		State: map[string]map[string]string{
+	}
+	if includeState {
+		out.State = map[string]map[string]string{
 			pID: metersMap(m.Player),
 			fID: metersMap(m.Foe),
-		},
+		}
 	}
+	return out
 }
 
-func buildOpeningMessages(m *combat.Match, playerID, foeID string) []provider.Message {
+func buildOpeningMessages(m *combat.Match, playerID, foeID, userPrompt string) []provider.Message {
 	pID, fID := narratorIDs(playerID, foeID)
-	return []provider.Message{goai.UserMessage(mustJSON(buildOpeningPayload(m, pID, fID)))}
+	return []provider.Message{goai.UserMessage(mustJSON(buildOpeningPayload(m, pID, fID, userPrompt, true)))}
 }
 
 // buildNarratorMessages constructs multi-turn user/assistant history for
@@ -413,7 +435,7 @@ func buildOpeningMessages(m *combat.Match, playerID, foeID string) []provider.Me
 func buildNarratorMessages(
 	m *combat.Match,
 	playerID, foeID string,
-	opening string,
+	opening, openingPrompt string,
 	turnNum int,
 	messagesWindow, deltasWindow int,
 	postPlayer, postFoe sen.Opponent,
@@ -430,7 +452,7 @@ func buildNarratorMessages(
 	// Include opening narration when it fits within the message window.
 	if strings.TrimSpace(opening) != "" && (messagesWindow <= 0 || priorCount < messagesWindow) {
 		msgs = append(msgs,
-			goai.UserMessage(mustJSON(buildOpeningPayload(m, pID, fID))),
+			goai.UserMessage(mustJSON(buildOpeningPayload(m, pID, fID, openingPrompt, false))),
 			goai.AssistantMessage(strings.TrimSpace(opening)),
 		)
 	}

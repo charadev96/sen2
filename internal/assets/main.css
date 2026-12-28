@@ -192,7 +192,7 @@ button {
   border-bottom: 1px solid #18181f;
 }
 
-.turn-card:last-of-type {
+.turn-card:last-child {
   border-bottom: 0;
   margin-bottom: 0.5rem;
 }
@@ -333,6 +333,35 @@ button {
 
 .turn-narration .dialogue {
   color: #ffffff;
+}
+
+/* Turn 0 opening premise input styled like a narration block */
+.opening-premise-input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #a6a6b4;
+  font-family: var(--font-sans);
+  font-size: 0.98rem;
+  line-height: 1.65;
+  resize: vertical;
+  min-height: 4.5rem;
+}
+
+.opening-premise-input::placeholder {
+  color: var(--text-dim);
+}
+
+.opening-premise-input:focus {
+  outline: none;
+  color: var(--text);
+}
+
+.opening-premise-input[disabled] {
+  opacity: 0.5;
 }
 
 /* Collapsible mechanical delta under narration */

@@ -189,7 +189,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.agents.OpeningEnabled() {
-		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match)
+		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID)
 		if oerr != nil {
 			lm.Pending = &save.PendingFailure{
 				Kind:  save.FailureOpening,
@@ -372,7 +372,7 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case save.FailureNarrator:
-		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.Opening, p.Turn, nil, nil)
+		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.Opening, p.Turn, nil, nil)
 		if nerr != nil {
 			p.Error = nerr.Error()
 		} else {
@@ -386,7 +386,7 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case save.FailureOpening:
-		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match)
+		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID)
 		if oerr != nil {
 			p.Error = oerr.Error()
 		} else {
@@ -630,7 +630,7 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 		return
 	}
 
-	text, nerr := s.agents.NarrateTurn(ctx, m, lm.Opening, m.Turn, nil, nil)
+	text, nerr := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, m.Turn, nil, nil)
 	if nerr != nil {
 		lm.Pending = &save.PendingFailure{
 			Kind:  save.FailureNarrator,
@@ -659,7 +659,7 @@ func (s *Server) runSequentialRewriteLocked(
 	m := lm.Match
 
 	if startAt == 0 {
-		text, err := s.agents.NarrateOpening(ctx, m)
+		text, err := s.agents.NarrateOpening(ctx, m, lm.PlayerID, lm.FoeID)
 		if err != nil {
 			lm.Pending = &save.PendingFailure{
 				Kind:             save.FailureRewrite,
@@ -680,7 +680,7 @@ func (s *Server) runSequentialRewriteLocked(
 
 	for k := startAt; k <= len(m.History); k++ {
 		postYou, postFoe := s.snapshotOpponents(lm, k)
-		text, err := s.agents.NarrateTurn(ctx, m, lm.Opening, k, postYou, postFoe)
+		text, err := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, k, postYou, postFoe)
 		if err != nil {
 			lm.Pending = &save.PendingFailure{
 				Kind:             save.FailureRewrite,

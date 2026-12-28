@@ -109,7 +109,7 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 }
 
 // NarrateOpening generates an optional Turn 0 opening scene for a new match.
-func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match) (string, error) {
+func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, foeID string) (string, error) {
 	if !c.NarratorEnabled() {
 		return "", nil
 	}
@@ -119,13 +119,15 @@ func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match) (string, e
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := buildNarratorSystem(c.cfg.Narrator.Context.System, m)
-	msgs := buildOpeningMessages(m)
+	sys := strings.TrimSpace(c.cfg.Narrator.Context.System)
+	msgs := buildOpeningMessages(m, playerID, foeID)
 
-	callOpts := append([]goai.Option{
-		goai.WithSystem(sys),
-		goai.WithMessages(msgs...),
-	}, opts...)
+	callOpts := make([]goai.Option, 0, len(opts)+2)
+	if sys != "" {
+		callOpts = append(callOpts, goai.WithSystem(sys))
+	}
+	callOpts = append(callOpts, goai.WithMessages(msgs...))
+	callOpts = append(callOpts, opts...)
 
 	res, err := goai.GenerateText(ctx, model, callOpts...)
 	if err != nil {
@@ -139,14 +141,15 @@ func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match) (string, e
 }
 
 // NarrateTurn generates narration prose for 1-indexed turnNum using multi-turn
-// history up to turnNum-1. postYou and postFoe may be provided when rewriting
+// history up to turnNum-1. postPlayer and postFoe may be provided when rewriting
 // an older turn so the narrator sees the exact post-turn meters for that turn.
 func (c *Client) NarrateTurn(
 	ctx context.Context,
 	m *combat.Match,
+	playerID, foeID string,
 	opening string,
 	turnNum int,
-	postYou, postFoe sen.Opponent,
+	postPlayer, postFoe sen.Opponent,
 ) (string, error) {
 	if !c.NarratorEnabled() {
 		return "", nil
@@ -161,21 +164,25 @@ func (c *Client) NarrateTurn(
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := buildNarratorSystem(c.cfg.Narrator.Context.System, m)
+	sys := strings.TrimSpace(c.cfg.Narrator.Context.System)
 	msgs := buildNarratorMessages(
 		m,
+		playerID,
+		foeID,
 		opening,
 		turnNum,
 		c.cfg.Narrator.Context.Messages,
 		c.cfg.Narrator.Context.Deltas,
-		postYou,
+		postPlayer,
 		postFoe,
 	)
 
-	callOpts := append([]goai.Option{
-		goai.WithSystem(sys),
-		goai.WithMessages(msgs...),
-	}, opts...)
+	callOpts := make([]goai.Option, 0, len(opts)+2)
+	if sys != "" {
+		callOpts = append(callOpts, goai.WithSystem(sys))
+	}
+	callOpts = append(callOpts, goai.WithMessages(msgs...))
+	callOpts = append(callOpts, opts...)
 
 	res, err := goai.GenerateText(ctx, model, callOpts...)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/zendev-sh/goai"
@@ -91,26 +92,115 @@ type stateJSON struct {
 }
 
 type turnDeltaJSON struct {
-	Turn        int                          `json:"turn"`
-	You         *actionDeltaJSON             `json:"you,omitempty"`
-	Foe         *actionDeltaJSON             `json:"foe,omitempty"`
-	Tick        *tickJSON                    `json:"tick,omitempty"`
-	ActionDescs map[string]string            `json:"action_descs,omitempty"`
-	TargetDescs map[string]map[string]string `json:"target_descs,omitempty"`
-	State       *stateJSON                   `json:"state,omitempty"`
-	Outcome     string                       `json:"outcome,omitempty"`
+	Turn    int              `json:"turn"`
+	You     *actionDeltaJSON `json:"you,omitempty"`
+	Foe     *actionDeltaJSON `json:"foe,omitempty"`
+	Tick    *tickJSON        `json:"tick,omitempty"`
+	Outcome string           `json:"outcome,omitempty"`
 }
 
-type turnStubJSON struct {
-	Turn int    `json:"turn"`
-	You  string `json:"you,omitempty"`
-	Foe  string `json:"foe,omitempty"`
+type jsonField struct {
+	Key string
+	Val any
+}
+
+func marshalOrderedObject(fields []jsonField) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+
+	buf.WriteByte('{')
+	for i, f := range fields {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		if err := enc.Encode(f.Key); err != nil {
+			return nil, err
+		}
+		// Strip trailing newline written by Encoder.Encode.
+		buf.Truncate(buf.Len() - 1)
+		buf.WriteByte(':')
+		if err := enc.Encode(f.Val); err != nil {
+			return nil, err
+		}
+		buf.Truncate(buf.Len() - 1)
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
+}
+
+type narratorActionDeltaJSON struct {
+	Action string
+	Result sen.Result
+	On     map[string]*sideEffectJSON
+}
+
+func (a narratorActionDeltaJSON) MarshalJSON() ([]byte, error) {
+	fields := []jsonField{{Key: "action", Val: a.Action}}
+	if a.Result != "" {
+		fields = append(fields, jsonField{Key: "result", Val: a.Result})
+	}
+	for _, id := range sortedKeys(a.On) {
+		fields = append(fields, jsonField{Key: "on_" + id, Val: a.On[id]})
+	}
+	return marshalOrderedObject(fields)
+}
+
+type narratorTurnDeltaJSON struct {
+	Turn        int
+	Actions     map[string]*narratorActionDeltaJSON
+	Tick        map[string]map[string]string
+	Combatants  map[string]profileJSON
+	ActionDescs map[string]string
+	TargetDescs map[string]map[string]string
+	State       map[string]map[string]string
+	Outcome     string
+}
+
+func (t narratorTurnDeltaJSON) MarshalJSON() ([]byte, error) {
+	fields := []jsonField{{Key: "turn", Val: t.Turn}}
+	for _, id := range sortedKeys(t.Actions) {
+		fields = append(fields, jsonField{Key: id, Val: t.Actions[id]})
+	}
+	if len(t.Tick) > 0 {
+		fields = append(fields, jsonField{Key: "tick", Val: t.Tick})
+	}
+	if len(t.Combatants) > 0 {
+		fields = append(fields, jsonField{Key: "combatants", Val: t.Combatants})
+	}
+	if len(t.ActionDescs) > 0 {
+		fields = append(fields, jsonField{Key: "action_descs", Val: t.ActionDescs})
+	}
+	if len(t.TargetDescs) > 0 {
+		fields = append(fields, jsonField{Key: "target_descs", Val: t.TargetDescs})
+	}
+	if len(t.State) > 0 {
+		fields = append(fields, jsonField{Key: "state", Val: t.State})
+	}
+	if t.Outcome != "" {
+		fields = append(fields, jsonField{Key: "outcome", Val: t.Outcome})
+	}
+	return marshalOrderedObject(fields)
+}
+
+type narratorTurnStubJSON struct {
+	Turn    int
+	Actions map[string]string
+}
+
+func (s narratorTurnStubJSON) MarshalJSON() ([]byte, error) {
+	fields := []jsonField{{Key: "turn", Val: s.Turn}}
+	for _, id := range sortedKeys(s.Actions) {
+		fields = append(fields, jsonField{Key: id, Val: s.Actions[id]})
+	}
+	return marshalOrderedObject(fields)
 }
 
 type openingJSON struct {
-	Turn  int       `json:"turn"`
-	Event string    `json:"event"`
-	State stateJSON `json:"state"`
+	Turn       int                          `json:"turn"`
+	Event      string                       `json:"event"`
+	Combatants map[string]profileJSON       `json:"combatants"`
+	State      map[string]map[string]string `json:"state"`
 }
 
 type targetOptionJSON struct {
@@ -249,45 +339,57 @@ func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
 	return mustJSON(payload)
 }
 
-func buildNarratorSystem(basePrompt string, m *combat.Match) string {
-	profiles := roleProfilesJSON{
-		You: profileJSON{Name: m.Player.Name(), Desc: m.Player.Desc()},
-		Foe: profileJSON{Name: m.Foe.Name(), Desc: m.Foe.Desc()},
+func narratorIDs(playerID, foeID string) (string, string) {
+	pID := strings.TrimSpace(playerID)
+	fID := strings.TrimSpace(foeID)
+	if pID == "" {
+		pID = "a"
 	}
-
-	var b strings.Builder
-	if s := strings.TrimSpace(basePrompt); s != "" {
-		b.WriteString(s)
-		b.WriteString("\n\n")
+	if fID == "" {
+		fID = "b"
 	}
-	b.WriteString("Each user message gives structured JSON for one combat turn (`you` is the player, `foe` is the enemy). Respond with narration prose only, without raw JSON or stat dumps.\n\n")
-	b.WriteString("Combatants: ")
-	b.WriteString(mustJSON(profiles))
-	return b.String()
+	if pID == fID {
+		return pID + "_1", fID + "_2"
+	}
+	return pID, fID
 }
 
-func buildOpeningMessages(m *combat.Match) []provider.Message {
-	payload := openingJSON{
-		Turn:  0,
-		Event: "opening",
-		State: stateJSON{
-			You: metersMap(m.Player),
-			Foe: metersMap(m.Foe),
+func narratorCombatants(m *combat.Match, pID, fID string) map[string]profileJSON {
+	return map[string]profileJSON{
+		pID: {Name: m.Player.Name(), Desc: m.Player.Desc()},
+		fID: {Name: m.Foe.Name(), Desc: m.Foe.Desc()},
+	}
+}
+
+func buildOpeningPayload(m *combat.Match, pID, fID string) openingJSON {
+	return openingJSON{
+		Turn:       0,
+		Event:      "opening",
+		Combatants: narratorCombatants(m, pID, fID),
+		State: map[string]map[string]string{
+			pID: metersMap(m.Player),
+			fID: metersMap(m.Foe),
 		},
 	}
-	return []provider.Message{goai.UserMessage(mustJSON(payload))}
+}
+
+func buildOpeningMessages(m *combat.Match, playerID, foeID string) []provider.Message {
+	pID, fID := narratorIDs(playerID, foeID)
+	return []provider.Message{goai.UserMessage(mustJSON(buildOpeningPayload(m, pID, fID)))}
 }
 
 // buildNarratorMessages constructs multi-turn user/assistant history for
-// narrating turnNum (1-indexed). postYou/postFoe provide post-turn meters for
-// turnNum (falling back to current match meters if nil).
+// narrating turnNum (1-indexed). postPlayer/postFoe provide post-turn meters
+// for turnNum (falling back to current match meters if nil).
 func buildNarratorMessages(
 	m *combat.Match,
+	playerID, foeID string,
 	opening string,
 	turnNum int,
 	messagesWindow, deltasWindow int,
-	postYou, postFoe sen.Opponent,
+	postPlayer, postFoe sen.Opponent,
 ) []provider.Message {
+	pID, fID := narratorIDs(playerID, foeID)
 	var msgs []provider.Message
 
 	priorCount := turnNum - 1
@@ -299,14 +401,7 @@ func buildNarratorMessages(
 	// Include opening narration when it fits within the message window.
 	if strings.TrimSpace(opening) != "" && (messagesWindow <= 0 || priorCount < messagesWindow) {
 		msgs = append(msgs,
-			goai.UserMessage(mustJSON(openingJSON{
-				Turn:  0,
-				Event: "opening",
-				State: stateJSON{
-					You: metersMap(m.Player),
-					Foe: metersMap(m.Foe),
-				},
-			})),
+			goai.UserMessage(mustJSON(buildOpeningPayload(m, pID, fID))),
 			goai.AssistantMessage(strings.TrimSpace(opening)),
 		)
 	}
@@ -315,12 +410,18 @@ func buildNarratorMessages(
 		d := m.History[k-1]
 		var userContent string
 		if deltasWindow > 0 && (turnNum-k) <= deltasWindow {
-			userContent = mustJSON(buildTurnDeltaJSON(d, combat.SidePlayer))
+			userContent = mustJSON(buildNarratorTurnDeltaJSON(d, pID, fID))
 		} else {
-			userContent = mustJSON(turnStubJSON{
-				Turn: d.Turn,
-				You:  d.Actions.Player.Action,
-				Foe:  d.Actions.Foe.Action,
+			acts := make(map[string]string, 2)
+			if d.Actions.Player.Action != "" {
+				acts[pID] = d.Actions.Player.Action
+			}
+			if d.Actions.Foe.Action != "" {
+				acts[fID] = d.Actions.Foe.Action
+			}
+			userContent = mustJSON(narratorTurnStubJSON{
+				Turn:    d.Turn,
+				Actions: acts,
 			})
 		}
 
@@ -336,26 +437,147 @@ func buildNarratorMessages(
 
 	// Current turn to narrate.
 	curDelta := m.History[turnNum-1]
-	cur := buildTurnDeltaJSON(curDelta, combat.SidePlayer)
+	cur := buildNarratorTurnDeltaJSON(curDelta, pID, fID)
 
-	youOpp := postYou
-	if youOpp == nil {
-		youOpp = m.Player
+	pOpp := postPlayer
+	if pOpp == nil {
+		pOpp = m.Player
 	}
-	foeOpp := postFoe
-	if foeOpp == nil {
-		foeOpp = m.Foe
+	fOpp := postFoe
+	if fOpp == nil {
+		fOpp = m.Foe
 	}
 
-	cur.ActionDescs = collectActionDescs(youOpp, foeOpp, curDelta)
-	cur.TargetDescs = collectTargetDescs(youOpp, foeOpp, curDelta)
-	cur.State = &stateJSON{
-		You: metersMap(youOpp),
-		Foe: metersMap(foeOpp),
+	cur.Combatants = narratorCombatants(m, pID, fID)
+	cur.ActionDescs = collectActionDescs(pID, fID, pOpp, fOpp, curDelta)
+	cur.TargetDescs = collectTargetDescs(pID, fID, pOpp, fOpp, curDelta)
+	cur.State = map[string]map[string]string{
+		pID: metersMap(pOpp),
+		fID: metersMap(fOpp),
 	}
 
 	msgs = append(msgs, goai.UserMessage(mustJSON(cur)))
 	return msgs
+}
+
+func buildNarratorTurnDeltaJSON(d combat.TurnDelta, pKey, fKey string) narratorTurnDeltaJSON {
+	actions := make(map[string]*narratorActionDeltaJSON, 2)
+	if pa := buildNarratorActionDeltaJSON(d.Actions.Player, combat.SidePlayer, pKey, fKey, d.Deliveries); pa != nil {
+		actions[pKey] = pa
+	}
+	if fa := buildNarratorActionDeltaJSON(d.Actions.Foe, combat.SideFoe, pKey, fKey, d.Deliveries); fa != nil {
+		actions[fKey] = fa
+	}
+
+	out := narratorTurnDeltaJSON{
+		Turn:    d.Turn,
+		Outcome: mapNarratorOutcome(d.Outcome, pKey, fKey),
+	}
+	if len(actions) > 0 {
+		out.Actions = actions
+	}
+
+	if d.Ticks != nil {
+		tk := make(map[string]map[string]string, 2)
+		if d.Ticks.Player != nil {
+			if cm := changesMap(d.Ticks.Player.Diff); len(cm) > 0 {
+				tk[pKey] = cm
+			}
+		}
+		if d.Ticks.Foe != nil {
+			if cm := changesMap(d.Ticks.Foe.Diff); len(cm) > 0 {
+				tk[fKey] = cm
+			}
+		}
+		if len(tk) > 0 {
+			out.Tick = tk
+		}
+	}
+
+	return out
+}
+
+func buildNarratorActionDeltaJSON(
+	a combat.ActionDelta,
+	actorSide combat.Side,
+	pKey, fKey string,
+	deliveries []combat.DeliveryDelta,
+) *narratorActionDeltaJSON {
+	if a.Action == "" {
+		return nil
+	}
+
+	onPlayer := &sideEffectJSON{}
+	onFoe := &sideEffectJSON{}
+
+	selfTarget := onPlayer
+	if actorSide == combat.SideFoe {
+		selfTarget = onFoe
+	}
+	selfTarget.Changed = changesMap(a.Diff)
+	selfTarget.Notes = a.Notes
+
+	for _, del := range deliveries {
+		if del.From != actorSide {
+			continue
+		}
+		dst := onFoe
+		if del.To == combat.SidePlayer {
+			dst = onPlayer
+		}
+		applyDeliveryEffect(dst, del, a.Targets)
+	}
+
+	on := make(map[string]*sideEffectJSON, 2)
+	if !onPlayer.empty() {
+		on[pKey] = onPlayer
+	}
+	if !onFoe.empty() {
+		on[fKey] = onFoe
+	}
+
+	res := &narratorActionDeltaJSON{
+		Action: a.Action,
+		Result: a.Result,
+	}
+	if len(on) > 0 {
+		res.On = on
+	}
+	return res
+}
+
+func applyDeliveryEffect(dst *sideEffectJSON, del combat.DeliveryDelta, intended []string) {
+	if eff := toEffectJSON(del.Effect); eff != nil {
+		dst.Effect = eff
+	}
+	if del.Counter != nil {
+		dst.Countered = &stepJSON{
+			By:      del.Counter.By,
+			Result:  del.Counter.Result,
+			Changed: changesMap(del.Counter.Diff),
+			Notes:   del.Counter.Notes,
+		}
+	}
+	if del.Intercept != nil {
+		dst.Intercepted = &stepJSON{
+			Result:  del.Intercept.Result,
+			Changed: changesMap(del.Intercept.Diff),
+			Notes:   del.Intercept.Notes,
+		}
+	}
+	if len(del.Targets) > 0 {
+		dst.Targeted = make([]targetOutcomeJSON, len(del.Targets))
+		for i, t := range del.Targets {
+			dst.Targeted[i] = targetOutcomeJSON{
+				ID:      t.ID,
+				Result:  t.Result,
+				Changed: changesMap(t.Diff),
+				Notes:   t.Notes,
+			}
+		}
+	} else if len(intended) > 0 {
+		dst.Intended = intended
+	}
 }
 
 func buildTurnDeltaJSON(d combat.TurnDelta, youSide combat.Side) turnDeltaJSON {
@@ -423,38 +645,7 @@ func buildActionDeltaJSON(
 		if del.To == youSide {
 			dst = onYou
 		}
-
-		if eff := toEffectJSON(del.Effect); eff != nil {
-			dst.Effect = eff
-		}
-		if del.Counter != nil {
-			dst.Countered = &stepJSON{
-				By:      del.Counter.By,
-				Result:  del.Counter.Result,
-				Changed: changesMap(del.Counter.Diff),
-				Notes:   del.Counter.Notes,
-			}
-		}
-		if del.Intercept != nil {
-			dst.Intercepted = &stepJSON{
-				Result:  del.Intercept.Result,
-				Changed: changesMap(del.Intercept.Diff),
-				Notes:   del.Intercept.Notes,
-			}
-		}
-		if len(del.Targets) > 0 {
-			dst.Targeted = make([]targetOutcomeJSON, len(del.Targets))
-			for i, t := range del.Targets {
-				dst.Targeted[i] = targetOutcomeJSON{
-					ID:      t.ID,
-					Result:  t.Result,
-					Changed: changesMap(t.Diff),
-					Notes:   t.Notes,
-				}
-			}
-		} else if len(a.Targets) > 0 {
-			dst.Intended = a.Targets
-		}
+		applyDeliveryEffect(dst, del, a.Targets)
 	}
 
 	res := &actionDeltaJSON{
@@ -470,20 +661,20 @@ func buildActionDeltaJSON(
 	return res
 }
 
-func collectActionDescs(youOpp, foeOpp sen.Opponent, d combat.TurnDelta) map[string]string {
+func collectActionDescs(pKey, fKey string, pOpp, fOpp sen.Opponent, d combat.TurnDelta) map[string]string {
 	out := make(map[string]string)
 	if id := d.Actions.Player.Action; id != "" {
-		for _, a := range youOpp.Actions() {
+		for _, a := range pOpp.Actions() {
 			if a.ID == id && a.Desc != "" {
-				out["you"] = a.Desc
+				out[pKey] = a.Desc
 				break
 			}
 		}
 	}
 	if id := d.Actions.Foe.Action; id != "" {
-		for _, a := range foeOpp.Actions() {
+		for _, a := range fOpp.Actions() {
 			if a.ID == id && a.Desc != "" {
-				out["foe"] = a.Desc
+				out[fKey] = a.Desc
 				break
 			}
 		}
@@ -494,14 +685,14 @@ func collectActionDescs(youOpp, foeOpp sen.Opponent, d combat.TurnDelta) map[str
 	return out
 }
 
-func collectTargetDescs(youOpp, foeOpp sen.Opponent, d combat.TurnDelta) map[string]map[string]string {
-	youIDs := make(map[string]bool)
-	foeIDs := make(map[string]bool)
+func collectTargetDescs(pKey, fKey string, pOpp, fOpp sen.Opponent, d combat.TurnDelta) map[string]map[string]string {
+	pIDs := make(map[string]bool)
+	fIDs := make(map[string]bool)
 
 	for _, del := range d.Deliveries {
-		set := foeIDs
+		set := fIDs
 		if del.To == combat.SidePlayer {
-			set = youIDs
+			set = pIDs
 		}
 		for _, t := range del.Targets {
 			set[t.ID] = true
@@ -525,11 +716,11 @@ func collectTargetDescs(youOpp, foeOpp sen.Opponent, d combat.TurnDelta) map[str
 	}
 
 	res := make(map[string]map[string]string)
-	if yd := lookup(youOpp, youIDs); len(yd) > 0 {
-		res["you"] = yd
+	if pd := lookup(pOpp, pIDs); len(pd) > 0 {
+		res[pKey] = pd
 	}
-	if fd := lookup(foeOpp, foeIDs); len(fd) > 0 {
-		res["foe"] = fd
+	if fd := lookup(fOpp, fIDs); len(fd) > 0 {
+		res[fKey] = fd
 	}
 	if len(res) == 0 {
 		return nil
@@ -575,6 +766,28 @@ func toEffectJSON(e sen.Effect) *effectJSON {
 		Heal:   e.Heal,
 		Speed:  e.Speed,
 	}
+}
+
+func mapNarratorOutcome(o combat.Outcome, pID, fID string) string {
+	switch o {
+	case combat.OutcomeDraw:
+		return "draw"
+	case combat.OutcomePlayerWin:
+		return pID + "_win"
+	case combat.OutcomeFoeWin:
+		return fID + "_win"
+	default:
+		return ""
+	}
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func mapOutcome(o combat.Outcome, youSide combat.Side) string {

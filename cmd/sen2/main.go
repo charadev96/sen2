@@ -12,6 +12,7 @@ type args struct {
 	Config    string `arg:"-c,--config,env:SEN2_CONFIG" default:"data/config.yaml" placeholder:"PATH" help:"path to config file"`
 	Saves     string `arg:"-s,--saves,env:SEN2_SAVES" default:"data/saves" placeholder:"PATH" help:"directory for saved matches"`
 	Addr      string `arg:"-a,--addr,env:SEN2_ADDR" default:":8080" help:"listen address"`
+	LAN       bool   `arg:"-l,--lan,env:SEN2_LAN" help:"allow LAN access"`
 	BuildOnly bool   `arg:"-b,--build-only" help:"build the server binary without starting it"`
 }
 
@@ -27,6 +28,7 @@ func main() {
 		ConfigPath: a.Config,
 		SavesDir:   a.Saves,
 		Addr:       a.Addr,
+		LAN:        a.LAN,
 		BuildOnly:  a.BuildOnly,
 	})
 	if err != nil {

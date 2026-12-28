@@ -53,8 +53,9 @@ func New(reg *registry.Registry, store *save.Store, agents *agent.Client) *Serve
 }
 
 // Run starts the HTTP server using all statically registered opponents and the
-// LLM configuration from configPath.
-func Run(addr, savesDir, configPath string) error {
+// LLM configuration from configPath. When lan is false and addr has no explicit
+// host (e.g. ":8080"), the server binds to 127.0.0.1 only.
+func Run(addr, savesDir, configPath string, lan bool) error {
 	if addr == "" {
 		addr = ":8080"
 	}
@@ -75,19 +76,38 @@ func Run(addr, savesDir, configPath string) error {
 	agents := agent.New(cfg)
 	srv := New(reg, store, agents)
 
-	ln, err := net.Listen("tcp", addr)
+	listenAddr := resolveListenAddr(addr, lan)
+	ln, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		return err
 	}
 
-	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	ip := net.ParseIP(host)
 	log.Printf("sen2 opponents: %v", reg.IDs())
-	log.Printf("local: http://localhost:%s", port)
-	for _, ip := range lanIPs() {
-		log.Printf("lan:   http://%s:%s", ip, port)
+	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
+		log.Printf("local: http://localhost:%s", port)
+	}
+	if ip != nil && ip.IsUnspecified() {
+		for _, lanIP := range lanIPs() {
+			log.Printf("lan:   http://%s:%s", lanIP, port)
+		}
+	} else if ip != nil && !ip.IsLoopback() {
+		log.Printf("lan:   http://%s", net.JoinHostPort(host, port))
 	}
 
 	return http.Serve(ln, srv)
+}
+
+func resolveListenAddr(addr string, lan bool) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	if host == "" && !lan {
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {

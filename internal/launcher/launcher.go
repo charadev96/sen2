@@ -24,6 +24,7 @@ type Options struct {
 	SavesDir   string
 	BuildDir   string
 	Addr       string
+	LAN        bool
 	BuildOnly  bool
 	Stdout     io.Writer
 	Stderr     io.Writer
@@ -76,7 +77,11 @@ func Run(opts Options) error {
 		return fmt.Errorf("resolve config path: %w", err)
 	}
 
-	cmd := exec.Command(binPath, "-addr", opts.Addr, "-saves", absSaves, "-config", absConfig)
+	runArgs := []string{"-addr", opts.Addr, "-saves", absSaves, "-config", absConfig}
+	if opts.LAN {
+		runArgs = append(runArgs, "-lan")
+	}
+	cmd := exec.Command(binPath, runArgs...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = opts.Stdout
 	cmd.Stderr = opts.Stderr
@@ -344,8 +349,9 @@ func writeRunnerMain(buildDir, modPath string, specs []opponentSpec) error {
 	b.WriteString("\taddr := flag.String(\"addr\", \":8080\", \"listen address\")\n")
 	b.WriteString("\tsaves := flag.String(\"saves\", \"data/saves\", \"saves directory\")\n")
 	b.WriteString("\tcfg := flag.String(\"config\", \"data/config.yaml\", \"config yaml path\")\n")
+	b.WriteString("\tlan := flag.Bool(\"lan\", false, \"allow LAN access\")\n")
 	b.WriteString("\tflag.Parse()\n")
-	b.WriteString("\tif err := web.Run(*addr, *saves, *cfg); err != nil {\n")
+	b.WriteString("\tif err := web.Run(*addr, *saves, *cfg, *lan); err != nil {\n")
 	b.WriteString("\t\tlog.Fatal(err)\n")
 	b.WriteString("\t}\n")
 	b.WriteString("}\n")

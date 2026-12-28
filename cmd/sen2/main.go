@@ -1,34 +1,33 @@
 package main
 
 import (
-	"flag"
 	"log"
-	"os"
+
+	"github.com/alexflint/go-arg"
 
 	"github.com/charadev96/sen2/internal/launcher"
 )
 
-func main() {
-	defaultAddr := ":8080"
-	if v := os.Getenv("SEN2_ADDR"); v != "" {
-		defaultAddr = v
-	}
-	defaultConfig := "data/config.yaml"
-	if v := os.Getenv("SEN2_CONFIG"); v != "" {
-		defaultConfig = v
-	}
+type args struct {
+	Config    string `arg:"-c,--config,env:SEN2_CONFIG" default:"data/config.yaml" placeholder:"PATH" help:"path to config file"`
+	Saves     string `arg:"-s,--saves,env:SEN2_SAVES" default:"data/saves" placeholder:"PATH" help:"directory for saved matches"`
+	Addr      string `arg:"-a,--addr,env:SEN2_ADDR" default:":8080" help:"listen address"`
+	BuildOnly bool   `arg:"-b,--build-only" help:"build the server binary without starting it"`
+}
 
-	cfgPath := flag.String("config", defaultConfig, "path to sen2 config yaml")
-	savesDir := flag.String("saves", "data/saves", "directory for saved matches")
-	addr := flag.String("addr", defaultAddr, "listen address for built server")
-	buildOnly := flag.Bool("build-only", false, "build the server binary without starting it")
-	flag.Parse()
+func (args) Description() string {
+	return "A turn-based combat engine with LLM agents\n"
+}
+
+func main() {
+	var a args
+	arg.MustParse(&a)
 
 	err := launcher.Run(launcher.Options{
-		ConfigPath: *cfgPath,
-		SavesDir:   *savesDir,
-		Addr:       *addr,
-		BuildOnly:  *buildOnly,
+		ConfigPath: a.Config,
+		SavesDir:   a.Saves,
+		Addr:       a.Addr,
+		BuildOnly:  a.BuildOnly,
 	})
 	if err != nil {
 		log.Fatal(err)

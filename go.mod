@@ -4,12 +4,14 @@ go 1.27.4
 
 require (
 	github.com/a-h/templ v0.3.1118
+	github.com/alexflint/go-arg v1.6.1
 	github.com/goccy/go-yaml v1.19.2
 	github.com/zendev-sh/goai v0.11.0
 )
 
 require (
 	github.com/a-h/parse v0.0.42 // indirect
+	github.com/alexflint/go-scalar v1.2.0 // indirect
 	github.com/andybalholm/brotli v1.3.0 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cli/browser v1.3.0 // indirect

@@ -59,12 +59,13 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 		return combat.Choice{}, fmt.Errorf("actor config: %w", err)
 	}
 
-	sys := buildActorSystem(c.cfg.Actor.Context.System, m)
+	sys := buildActorSystem(c.cfg.Actor.Context.System)
 	userPrompt := buildActorUserPrompt(m, c.cfg.Actor.Context.Deltas)
+	msgs := appendPostMessages([]provider.Message{goai.UserMessage(userPrompt)}, c.cfg.Actor.Context.Post)
 
 	callOpts := append([]goai.Option{
 		goai.WithSystem(sys),
-		goai.WithMessages(goai.UserMessage(userPrompt)),
+		goai.WithMessages(msgs...),
 		goai.WithSchemaName("actor_choice"),
 	}, opts...)
 
@@ -83,13 +84,14 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 	}
 
 	// Single correction retry with exact validation error.
+	retryMsgs := appendPostMessages([]provider.Message{
+		goai.UserMessage(userPrompt),
+		goai.AssistantMessage(mustJSON(choice)),
+		goai.UserMessage(fmt.Sprintf("Invalid choice (%v). Return a valid choice from the listed actions and targets.", valErr)),
+	}, c.cfg.Actor.Context.Post)
 	retryOpts := append([]goai.Option{
 		goai.WithSystem(sys),
-		goai.WithMessages(
-			goai.UserMessage(userPrompt),
-			goai.AssistantMessage(mustJSON(choice)),
-			goai.UserMessage(fmt.Sprintf("Invalid choice (%v). Return a valid choice from the listed actions and targets.", valErr)),
-		),
+		goai.WithMessages(retryMsgs...),
 		goai.WithSchemaName("actor_choice"),
 	}, opts...)
 
@@ -119,15 +121,13 @@ func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, 
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := strings.TrimSpace(c.cfg.Narrator.Context.System)
-	msgs := buildOpeningMessages(m, playerID, foeID)
+	sys := buildNarratorSystem(c.cfg.Narrator.Context.System)
+	msgs := appendPostMessages(buildOpeningMessages(m, playerID, foeID), c.cfg.Narrator.Context.Post)
 
-	callOpts := make([]goai.Option, 0, len(opts)+2)
-	if sys != "" {
-		callOpts = append(callOpts, goai.WithSystem(sys))
-	}
-	callOpts = append(callOpts, goai.WithMessages(msgs...))
-	callOpts = append(callOpts, opts...)
+	callOpts := append([]goai.Option{
+		goai.WithSystem(sys),
+		goai.WithMessages(msgs...),
+	}, opts...)
 
 	res, err := goai.GenerateText(ctx, model, callOpts...)
 	if err != nil {
@@ -164,8 +164,8 @@ func (c *Client) NarrateTurn(
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := strings.TrimSpace(c.cfg.Narrator.Context.System)
-	msgs := buildNarratorMessages(
+	sys := buildNarratorSystem(c.cfg.Narrator.Context.System)
+	msgs := appendPostMessages(buildNarratorMessages(
 		m,
 		playerID,
 		foeID,
@@ -175,14 +175,12 @@ func (c *Client) NarrateTurn(
 		c.cfg.Narrator.Context.Deltas,
 		postPlayer,
 		postFoe,
-	)
+	), c.cfg.Narrator.Context.Post)
 
-	callOpts := make([]goai.Option, 0, len(opts)+2)
-	if sys != "" {
-		callOpts = append(callOpts, goai.WithSystem(sys))
-	}
-	callOpts = append(callOpts, goai.WithMessages(msgs...))
-	callOpts = append(callOpts, opts...)
+	callOpts := append([]goai.Option{
+		goai.WithSystem(sys),
+		goai.WithMessages(msgs...),
+	}, opts...)
 
 	res, err := goai.GenerateText(ctx, model, callOpts...)
 	if err != nil {

@@ -31,6 +31,14 @@ type ModelConfig struct {
 	Tier  string `yaml:"tier,omitempty"`
 }
 
+// PostPrompt configures optional trailing messages appended at the end of
+// conversation history in fixed order: system, user, assistant.
+type PostPrompt struct {
+	System    string `yaml:"system,omitempty"`
+	User      string `yaml:"user,omitempty"`
+	Assistant string `yaml:"assistant,omitempty"`
+}
+
 // ActorConfig configures the foe-controlling agent (always active).
 type ActorConfig struct {
 	Model   string       `yaml:"model"`
@@ -39,8 +47,9 @@ type ActorConfig struct {
 
 // ActorContext configures the mechanical context window for the actor.
 type ActorContext struct {
-	System string `yaml:"system"`
-	Deltas int    `yaml:"deltas"`
+	System string     `yaml:"system"`
+	Deltas int        `yaml:"deltas"`
+	Post   PostPrompt `yaml:"post,omitempty"`
 }
 
 // NarratorConfig configures the optional combat narrator agent.
@@ -53,9 +62,10 @@ type NarratorConfig struct {
 
 // NarratorContext configures the multi-turn context window for the narrator.
 type NarratorContext struct {
-	System   string `yaml:"system"`
-	Messages int    `yaml:"messages"`
-	Deltas   int    `yaml:"deltas"`
+	System   string     `yaml:"system"`
+	Messages int        `yaml:"messages"`
+	Deltas   int        `yaml:"deltas"`
+	Post     PostPrompt `yaml:"post,omitempty"`
 }
 
 // Load parses a YAML config file at path. An empty file returns a default Config.

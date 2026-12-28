@@ -11,6 +11,7 @@ import (
 	"github.com/zendev-sh/goai/provider"
 
 	"github.com/charadev96/sen2/internal/combat"
+	"github.com/charadev96/sen2/internal/config"
 	"github.com/charadev96/sen2/internal/state"
 	"github.com/charadev96/sen2/sen"
 )
@@ -230,31 +231,55 @@ type actorTargetsJSON struct {
 
 type actorPromptJSON struct {
 	Turn        int               `json:"turn"`
+	Combatants  roleProfilesJSON  `json:"combatants"`
 	RecentTurns []turnDeltaJSON   `json:"recent_turns,omitempty"`
 	State       stateJSON         `json:"state"`
 	Actions     []actorActionJSON `json:"actions"`
 	Targets     *actorTargetsJSON `json:"targets,omitempty"`
 }
 
-func buildActorSystem(basePrompt string, m *combat.Match) string {
-	profiles := roleProfilesJSON{
-		You: profileJSON{Name: m.Foe.Name(), Desc: m.Foe.Desc()},
-		Foe: profileJSON{Name: m.Player.Name(), Desc: m.Player.Desc()},
-	}
-
+func buildActorSystem(basePrompt string) string {
 	var b strings.Builder
+	b.WriteString("<role>\n")
+	b.WriteString("You control `you` against `foe` in a simultaneous-turn duel.\n")
+	b.WriteString("Choose one legal action from `actions`.\n")
+	b.WriteString("</role>\n\n")
 	if s := strings.TrimSpace(basePrompt); s != "" {
 		b.WriteString(s)
 		b.WriteString("\n\n")
 	}
-	b.WriteString("You control `you` against `foe`. Choose one legal action from `actions`.\n")
-	b.WriteString("Target selection rules:\n")
-	b.WriteString("- If `target.kind` is \"none\", \"all\", or \"random\", return an empty `targets` array.\n")
-	b.WriteString("- If `target.kind` is \"choose\", pick between `target.min` and `target.max` IDs (no duplicates unless `target.duplicates` is true).\n")
-	b.WriteString("- If the chosen action lists `options`, pick target IDs from `options`; otherwise pick from `targets.foe` (for `side:\"foe\"`) or `targets.self` (for `side:\"self\"`).\n\n")
-	b.WriteString("Combatants: ")
-	b.WriteString(mustJSON(profiles))
+	b.WriteString("<output>\n")
+	b.WriteString("If `target.kind` is \"none\", \"all\", or \"random\", return an empty `targets` array.\n")
+	b.WriteString("If `target.kind` is \"choose\", pick between `target.min` and `target.max` IDs. No duplicates unless `target.duplicates` is true.\n")
+	b.WriteString("If the chosen action lists `options`, pick target IDs from `options`. Otherwise pick from `targets.foe` (for `side:\"foe\"`) or `targets.self` (for `side:\"self\"`).\n")
+	b.WriteString("</output>")
 	return b.String()
+}
+
+func buildNarratorSystem(basePrompt string) string {
+	var b strings.Builder
+	b.WriteString("<role>\n")
+	b.WriteString("You are narrating a simultaneous-turn duel.\n")
+	b.WriteString("Narrate the latest given turn only.\n")
+	b.WriteString("</role>")
+	if s := strings.TrimSpace(basePrompt); s != "" {
+		b.WriteString("\n\n")
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
+func appendPostMessages(msgs []provider.Message, post config.PostPrompt) []provider.Message {
+	if s := strings.TrimSpace(post.System); s != "" {
+		msgs = append(msgs, goai.SystemMessage(s))
+	}
+	if u := strings.TrimSpace(post.User); u != "" {
+		msgs = append(msgs, goai.UserMessage(u))
+	}
+	if a := strings.TrimSpace(post.Assistant); a != "" {
+		msgs = append(msgs, goai.AssistantMessage(a))
+	}
+	return msgs
 }
 
 func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
@@ -327,7 +352,11 @@ func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
 	}
 
 	payload := actorPromptJSON{
-		Turn:        m.Turn + 1,
+		Turn: m.Turn + 1,
+		Combatants: roleProfilesJSON{
+			You: profileJSON{Name: m.Foe.Name(), Desc: m.Foe.Desc()},
+			Foe: profileJSON{Name: m.Player.Name(), Desc: m.Player.Desc()},
+		},
 		RecentTurns: recent,
 		State: stateJSON{
 			You: metersMap(m.Foe),

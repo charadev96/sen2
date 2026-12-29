@@ -2,21 +2,33 @@ package component
 
 import "fmt"
 
-templ MatchListPage(matches []MatchCardView) {
+templ MatchListPage(data MatchListData) {
 	@Layout("sen2") {
 		<main id="app" class="app">
 			<header class="topbar">
 				<div class="topbar-title">
 					<span class="topbar-names">sen2</span>
 				</div>
-				<span id="match-count" class="turn-badge">{ fmt.Sprintf("%d", len(matches)) }</span>
+				<span id="match-count" class="turn-badge">{ fmt.Sprintf("%d", len(data.Matches)) }</span>
 			</header>
 			<section id="match-list" class="screen-scroll" aria-label="Matches">
 				<a class="new-match-card" href="/new">
 					<span>+</span>
 					<span>New Match</span>
 				</a>
-				for _, m := range matches {
+				if data.SkippedSaves > 0 {
+					<div class="missing-plugins-card" role="status">
+						<div class="missing-plugins-title">{ FormatIgnoredSaves(data.SkippedSaves, len(data.MissingPlugins)) }</div>
+						if len(data.MissingPlugins) > 0 {
+							<div class="missing-plugins-list">
+								for _, id := range data.MissingPlugins {
+									<span class="missing-plugin-chip">{ id }</span>
+								}
+							</div>
+						}
+					</div>
+				}
+				for _, m := range data.Matches {
 					<div id={ "match-card-" + m.ID } class="match-card">
 						if m.FoePortrait != "" {
 							<div class="match-card-bg" aria-hidden="true">
@@ -54,7 +66,7 @@ templ MatchListPage(matches []MatchCardView) {
 						>✕</button>
 					</div>
 				}
-				if len(matches) == 0 {
+				if len(data.Matches) == 0 && data.SkippedSaves == 0 {
 					@MatchListEmpty()
 				}
 			</section>
@@ -66,10 +78,10 @@ templ MatchListEmpty() {
 	<p class="empty-state">No matches yet. Tap <strong>New Match</strong> to start one.</p>
 }
 
-templ MatchDeleted(id string, remaining int) {
+templ MatchDeleted(id string, remaining int, showEmpty bool) {
 	<hx-partial hx-target={ "#match-card-" + id } hx-swap="delete"></hx-partial>
 	<hx-partial hx-target="#match-count" hx-swap="textContent">{ fmt.Sprintf("%d", remaining) }</hx-partial>
-	if remaining == 0 {
+	if showEmpty {
 		<hx-partial hx-target="#match-list" hx-swap="beforeend">
 			@MatchListEmpty()
 		</hx-partial>

@@ -4,9 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,6 +92,25 @@ type Summary struct {
 	HasPending     bool
 }
 
+// MissingOpponentsError reports that a save references one or more opponent IDs
+// that are not registered in the current server build.
+type MissingOpponentsError struct {
+	SaveID    string
+	Opponents []string
+}
+
+func (e *MissingOpponentsError) Error() string {
+	return fmt.Sprintf("save %q: missing opponent plugins %v", e.SaveID, e.Opponents)
+}
+
+// ListResult holds loaded match summaries along with details about saves
+// ignored because required opponent plugins are not loaded.
+type ListResult struct {
+	Matches        []Summary
+	SkippedSaves   int
+	MissingPlugins []string
+}
+
 // Store persists and loads match saves in a local directory.
 type Store struct {
 	dir string
@@ -104,18 +125,22 @@ func NewStore(dir string, reg *registry.Registry) *Store {
 	}
 }
 
-// List returns summaries for all valid saved matches, sorted newest first.
-// Unreadable files or saves referencing unloaded opponents are skipped.
-func (s *Store) List() ([]Summary, error) {
+// List returns summaries for all valid saved matches, sorted newest first,
+// along with counts and plugin IDs for saves skipped due to missing opponents.
+// Unreadable files are logged and skipped.
+func (s *Store) List() (ListResult, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, nil
+			return ListResult{}, nil
 		}
-		return nil, fmt.Errorf("save list: %w", err)
+		return ListResult{}, fmt.Errorf("save list: %w", err)
 	}
 
-	var out []Summary
+	var (
+		res         ListResult
+		missingSeen = make(map[string]struct{})
+	)
 	for _, entry := range entries {
 		if entry.IsDir() {
 			continue
@@ -127,10 +152,18 @@ func (s *Store) List() ([]Summary, error) {
 		id := strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml")
 		lm, err := s.Load(id)
 		if err != nil {
-			log.Warnf("save: skipped %s: %v", id, err)
+			var missingErr *MissingOpponentsError
+			if errors.As(err, &missingErr) {
+				res.SkippedSaves++
+				for _, oppID := range missingErr.Opponents {
+					missingSeen[oppID] = struct{}{}
+				}
+			} else {
+				log.Warnf("save: skipped %s: %v", id, err)
+			}
 			continue
 		}
-		out = append(out, Summary{
+		res.Matches = append(res.Matches, Summary{
 			ID:             lm.ID,
 			Date:           lm.Date,
 			PlayerID:       lm.PlayerID,
@@ -145,13 +178,22 @@ func (s *Store) List() ([]Summary, error) {
 		})
 	}
 
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Date.Equal(out[j].Date) {
-			return out[i].ID > out[j].ID
+	sort.Slice(res.Matches, func(i, j int) bool {
+		if res.Matches[i].Date.Equal(res.Matches[j].Date) {
+			return res.Matches[i].ID > res.Matches[j].ID
 		}
-		return out[i].Date.After(out[j].Date)
+		return res.Matches[i].Date.After(res.Matches[j].Date)
 	})
-	return out, nil
+
+	if len(missingSeen) > 0 {
+		res.MissingPlugins = make([]string, 0, len(missingSeen))
+		for id := range missingSeen {
+			res.MissingPlugins = append(res.MissingPlugins, id)
+		}
+		sort.Strings(res.MissingPlugins)
+		log.Warnf("save: ignored %d save(s), missing plugins %v", res.SkippedSaves, res.MissingPlugins)
+	}
+	return res, nil
 }
 
 // Create starts a new match between playerID and foeID and writes it to disk.
@@ -216,6 +258,19 @@ func (s *Store) Load(id string) (*Loaded, error) {
 	sides := rec.Initial
 	if rec.Current != nil && len(rec.Current.Player) > 0 && len(rec.Current.Foe) > 0 {
 		sides = *rec.Current
+	}
+
+	var missing []string
+	if pid, err := state.ExtractID(sides.Player); err == nil && !s.reg.Has(pid) {
+		missing = append(missing, pid)
+	}
+	if fid, err := state.ExtractID(sides.Foe); err == nil && !s.reg.Has(fid) {
+		if !slices.Contains(missing, fid) {
+			missing = append(missing, fid)
+		}
+	}
+	if len(missing) > 0 {
+		return nil, &MissingOpponentsError{SaveID: id, Opponents: missing}
 	}
 
 	playerID, player, err := s.reg.Load(sides.Player)

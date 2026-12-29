@@ -65,6 +65,14 @@ func (r *Registry) Register(id string, factory Factory) error {
 	return nil
 }
 
+// Has reports whether an opponent with id is registered.
+func (r *Registry) Has(id string) bool {
+	r.mu.RLock()
+	_, ok := r.factories[id]
+	r.mu.RUnlock()
+	return ok
+}
+
 // Create instantiates a fresh opponent for id.
 func (r *Registry) Create(id string) (sen.Opponent, error) {
 	r.mu.RLock()

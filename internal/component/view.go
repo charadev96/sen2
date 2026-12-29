@@ -12,6 +12,26 @@ import (
 	"github.com/charadev96/sen2/sen"
 )
 
+// MatchListData holds data for the match selection screen.
+type MatchListData struct {
+	Matches        []MatchCardView
+	SkippedSaves   int
+	MissingPlugins []string
+}
+
+// FormatIgnoredSaves formats the heading for saves ignored due to missing plugins.
+func FormatIgnoredSaves(saves, plugins int) string {
+	saveWord := "saves"
+	if saves == 1 {
+		saveWord = "save"
+	}
+	pluginWord := "plugins"
+	if plugins == 1 {
+		pluginWord = "plugin"
+	}
+	return fmt.Sprintf("%d %s ignored, missing %d %s", saves, saveWord, plugins, pluginWord)
+}
+
 // MatchCardView describes one saved match on the match selection screen.
 type MatchCardView struct {
 	ID          string

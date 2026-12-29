@@ -196,15 +196,15 @@ func (s *Server) handlePortrait(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMatchList(w http.ResponseWriter, r *http.Request) {
-	summaries, err := s.store.List()
+	listed, err := s.store.List()
 	if err != nil {
 		log.Errorf("server: list matches: %v", err)
 		http.Error(w, "failed to list matches", http.StatusInternalServerError)
 		return
 	}
 
-	cards := make([]component.MatchCardView, len(summaries))
-	for i, sm := range summaries {
+	cards := make([]component.MatchCardView, len(listed.Matches))
+	for i, sm := range listed.Matches {
 		cards[i] = component.MatchCardView{
 			ID:          sm.ID,
 			PlayerName:  sm.PlayerName,
@@ -218,7 +218,11 @@ func (s *Server) handleMatchList(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = component.MatchListPage(cards).Render(r.Context(), w)
+	_ = component.MatchListPage(component.MatchListData{
+		Matches:        cards,
+		SkippedSaves:   listed.SkippedSaves,
+		MissingPlugins: listed.MissingPlugins,
+	}).Render(r.Context(), w)
 }
 
 func (s *Server) handleNewMatchPage(w http.ResponseWriter, r *http.Request) {
@@ -276,12 +280,14 @@ func (s *Server) handleDeleteMatch(w http.ResponseWriter, r *http.Request) {
 	log.Infof("server: match %s deleted", id)
 
 	remaining := 0
-	if summaries, lerr := s.store.List(); lerr == nil {
-		remaining = len(summaries)
+	showEmpty := true
+	if listed, lerr := s.store.List(); lerr == nil {
+		remaining = len(listed.Matches)
+		showEmpty = remaining == 0 && listed.SkippedSaves == 0
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = component.MatchDeleted(id, remaining).Render(r.Context(), w)
+	_ = component.MatchDeleted(id, remaining, showEmpty).Render(r.Context(), w)
 }
 
 func (s *Server) handleMatchPage(w http.ResponseWriter, r *http.Request) {

@@ -20,6 +20,39 @@
   background: var(--surface-2);
 }
 
+.missing-plugins-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid rgba(212, 178, 106, 0.35);
+  border-radius: 10px;
+  background: rgba(212, 178, 106, 0.06);
+}
+
+.missing-plugins-title {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent-warn);
+}
+
+.missing-plugins-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.missing-plugin-chip {
+  padding: 0.14rem 0.45rem;
+  border: 1px solid rgba(212, 178, 106, 0.28);
+  border-radius: 5px;
+  background: rgba(18, 18, 22, 0.65);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
 .match-card {
   position: relative;
   display: flex;

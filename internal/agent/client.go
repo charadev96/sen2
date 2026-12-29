@@ -13,6 +13,7 @@ import (
 
 	"github.com/charadev96/sen2/internal/combat"
 	"github.com/charadev96/sen2/internal/config"
+	"github.com/charadev96/sen2/internal/log"
 	"github.com/charadev96/sen2/sen"
 )
 
@@ -69,6 +70,7 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 		goai.WithSchemaName("actor_choice"),
 	}, opts...)
 
+	start := time.Now()
 	res, err := goai.GenerateObject[actorDecision](ctx, model, callOpts...)
 	if err != nil {
 		return combat.Choice{}, fmt.Errorf("actor request: %w", err)
@@ -80,8 +82,11 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 	}
 	valErr := m.ValidateChoice(combat.SideFoe, choice)
 	if valErr == nil {
+		log.Infof("agent: actor (%s) chose %s in %s", modelCfg.ID, formatChoice(choice), formatDuration(time.Since(start)))
 		return choice, nil
 	}
+
+	log.Warnf("agent: actor (%s) invalid choice %s (%v), retrying", modelCfg.ID, formatChoice(choice), valErr)
 
 	// Single correction retry with exact validation error.
 	retryMsgs := appendPostMessages([]provider.Message{
@@ -107,6 +112,7 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 	if err := m.ValidateChoice(combat.SideFoe, choice); err != nil {
 		return combat.Choice{}, fmt.Errorf("actor invalid choice: %w", err)
 	}
+	log.Infof("agent: actor (%s) retry chose %s in %s", modelCfg.ID, formatChoice(choice), formatDuration(time.Since(start)))
 	return choice, nil
 }
 
@@ -130,6 +136,7 @@ func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, 
 		goai.WithMessages(msgs...),
 	}, opts...)
 
+	start := time.Now()
 	res, err := goai.GenerateText(ctx, model, callOpts...)
 	if err != nil {
 		return "", fmt.Errorf("narrator opening request: %w", err)
@@ -138,6 +145,7 @@ func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, 
 	if text == "" {
 		return "", errors.New("narrator returned empty opening")
 	}
+	log.Infof("agent: narrator (%s) opening in %s", modelCfg.ID, formatDuration(time.Since(start)))
 	return text, nil
 }
 
@@ -184,6 +192,7 @@ func (c *Client) NarrateTurn(
 		goai.WithMessages(msgs...),
 	}, opts...)
 
+	start := time.Now()
 	res, err := goai.GenerateText(ctx, model, callOpts...)
 	if err != nil {
 		return "", fmt.Errorf("narrator turn %d request: %w", turnNum, err)
@@ -192,6 +201,7 @@ func (c *Client) NarrateTurn(
 	if text == "" {
 		return "", fmt.Errorf("narrator returned empty text for turn %d", turnNum)
 	}
+	log.Infof("agent: narrator (%s) turn %d in %s", modelCfg.ID, turnNum, formatDuration(time.Since(start)))
 	return text, nil
 }
 
@@ -243,4 +253,22 @@ func cleanTargets(in []string) []string {
 		}
 	}
 	return out
+}
+
+func formatChoice(c combat.Choice) string {
+	if len(c.Targets) == 0 {
+		return c.Action
+	}
+	return fmt.Sprintf("%s -> %v", c.Action, c.Targets)
+}
+
+func formatDuration(d time.Duration) string {
+	switch {
+	case d >= time.Second:
+		return d.Round(10 * time.Millisecond).String()
+	case d >= time.Millisecond:
+		return d.Round(time.Millisecond).String()
+	default:
+		return d.Round(time.Microsecond).String()
+	}
 }

@@ -1,11 +1,10 @@
 package main
 
 import (
-	"log"
-
 	"github.com/alexflint/go-arg"
 
 	"github.com/charadev96/sen2/internal/launcher"
+	"github.com/charadev96/sen2/internal/log"
 )
 
 type args struct {

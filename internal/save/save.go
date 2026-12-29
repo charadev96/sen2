@@ -14,6 +14,7 @@ import (
 	"github.com/goccy/go-yaml"
 
 	"github.com/charadev96/sen2/internal/combat"
+	"github.com/charadev96/sen2/internal/log"
 	"github.com/charadev96/sen2/internal/registry"
 	"github.com/charadev96/sen2/internal/state"
 )
@@ -126,6 +127,7 @@ func (s *Store) List() ([]Summary, error) {
 		id := strings.TrimSuffix(strings.TrimSuffix(name, ".yaml"), ".yml")
 		lm, err := s.Load(id)
 		if err != nil {
+			log.Warnf("save: skipped %s: %v", id, err)
 			continue
 		}
 		out = append(out, Summary{

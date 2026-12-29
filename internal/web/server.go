@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -13,12 +12,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/charadev96/sen2/internal/agent"
 	"github.com/charadev96/sen2/internal/assets"
 	"github.com/charadev96/sen2/internal/combat"
 	"github.com/charadev96/sen2/internal/component"
 	"github.com/charadev96/sen2/internal/config"
+	"github.com/charadev96/sen2/internal/log"
 	"github.com/charadev96/sen2/internal/registry"
 	"github.com/charadev96/sen2/internal/save"
 	"github.com/charadev96/sen2/sen"
@@ -84,16 +85,28 @@ func Run(addr, savesDir, configPath string, lan bool) error {
 
 	host, port, _ := net.SplitHostPort(ln.Addr().String())
 	ip := net.ParseIP(host)
-	log.Printf("sen2 opponents: %v", reg.IDs())
+	if ids := reg.IDs(); len(ids) == 0 {
+		log.Warnf("server: no opponents registered")
+	} else {
+		log.Infof("server: opponents %v", ids)
+	}
+	if cfg.ResolveAPIKey() == "" {
+		log.Warnf("server: missing OpenRouter API key (set llm.api_key or OPENROUTER_API_KEY)")
+	}
+	if cfg.Narrator.Enabled {
+		log.Infof("server: actor %q, narrator %q", cfg.Actor.Model, cfg.Narrator.Model)
+	} else {
+		log.Infof("server: actor %q, narrator disabled", cfg.Actor.Model)
+	}
 	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
-		log.Printf("local: http://localhost:%s", port)
+		log.Infof("server: local http://localhost:%s", port)
 	}
 	if ip != nil && ip.IsUnspecified() {
 		for _, lanIP := range lanIPs() {
-			log.Printf("lan:   http://%s:%s", lanIP, port)
+			log.Infof("server: lan   http://%s:%s", lanIP, port)
 		}
 	} else if ip != nil && !ip.IsLoopback() {
-		log.Printf("lan:   http://%s", net.JoinHostPort(host, port))
+		log.Infof("server: lan   http://%s", net.JoinHostPort(host, port))
 	}
 
 	return http.Serve(ln, srv)
@@ -110,8 +123,34 @@ func resolveListenAddr(addr string, lan bool) string {
 	return addr
 }
 
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+	start := time.Now()
+	sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+	s.mux.ServeHTTP(sw, r)
+
+	dur := formatDuration(time.Since(start))
+	switch {
+	case sw.status >= 500:
+		log.Errorf("http: %s %s %d %s", r.Method, r.URL.Path, sw.status, dur)
+	case sw.status >= 400:
+		log.Warnf("http: %s %s %d %s", r.Method, r.URL.Path, sw.status, dur)
+	case !isStaticPath(r.URL.Path):
+		log.Infof("http: %s %s %d %s", r.Method, r.URL.Path, sw.status, dur)
+	}
 }
 
 func (s *Server) routes() {
@@ -159,6 +198,7 @@ func (s *Server) handlePortrait(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleMatchList(w http.ResponseWriter, r *http.Request) {
 	summaries, err := s.store.List()
 	if err != nil {
+		log.Errorf("server: list matches: %v", err)
 		http.Error(w, "failed to list matches", http.StatusInternalServerError)
 		return
 	}
@@ -214,6 +254,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	s.matches[lm.ID] = &matchSession{loaded: lm}
 	s.mu.Unlock()
 
+	log.Infof("server: match %s created (%s vs %s)", lm.ID, playerID, foeID)
 	http.Redirect(w, r, "/matches/"+lm.ID, http.StatusSeeOther)
 }
 
@@ -231,6 +272,8 @@ func (s *Server) handleDeleteMatch(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+
+	log.Infof("server: match %s deleted", id)
 
 	remaining := 0
 	if summaries, lerr := s.store.List(); lerr == nil {
@@ -381,6 +424,7 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 	case save.FailureNarrator:
 		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, p.Turn, nil, nil)
 		if nerr != nil {
+			log.Errorf("server: match %s retry narrator turn %d failed: %v", lm.ID, p.Turn, nerr)
 			p.Error = nerr.Error()
 		} else {
 			if p.Turn >= 1 && p.Turn <= len(lm.Match.History) {
@@ -389,19 +433,20 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 			lm.Pending = nil
 		}
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save retry narrator %q: %v", lm.ID, serr)
+			log.Errorf("server: save retry narrator %q: %v", lm.ID, serr)
 		}
 
 	case save.FailureOpening:
 		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
 		if oerr != nil {
+			log.Errorf("server: match %s retry opening failed: %v", lm.ID, oerr)
 			p.Error = oerr.Error()
 		} else {
 			lm.Opening = text
 			lm.Pending = nil
 		}
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save retry opening %q: %v", lm.ID, serr)
+			log.Errorf("server: save retry opening %q: %v", lm.ID, serr)
 		}
 
 	case save.FailureRewrite:
@@ -432,14 +477,14 @@ func (s *Server) handlePendingSkip(w http.ResponseWriter, r *http.Request) {
 	case save.FailureNarrator:
 		lm.Pending = nil
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save skip narrator %q: %v", lm.ID, serr)
+			log.Errorf("server: save skip narrator %q: %v", lm.ID, serr)
 		}
 
 	case save.FailureOpening:
 		lm.Opening = ""
 		lm.Pending = nil
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save skip opening %q: %v", lm.ID, serr)
+			log.Errorf("server: save skip opening %q: %v", lm.ID, serr)
 		}
 
 	case save.FailureRewrite:
@@ -452,7 +497,7 @@ func (s *Server) handlePendingSkip(w http.ResponseWriter, r *http.Request) {
 		if nextTurn > len(lm.Match.History) {
 			lm.Pending = nil
 			if serr := s.store.Save(lm); serr != nil {
-				log.Printf("save skip rewrite %q: %v", lm.ID, serr)
+				log.Errorf("server: save skip rewrite %q: %v", lm.ID, serr)
 			}
 		} else {
 			s.runSequentialRewriteLocked(r.Context(), lm, nextTurn, p.RewriteFrom, p.BackupOpening, p.BackupNarrations)
@@ -483,12 +528,12 @@ func (s *Server) handlePendingRevert(w http.ResponseWriter, r *http.Request) {
 	case save.FailureActor:
 		lm.Pending = nil
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save revert actor %q: %v", lm.ID, serr)
+			log.Errorf("server: save revert actor %q: %v", lm.ID, serr)
 		}
 
 	case save.FailureNarrator:
 		if rerr := s.store.RevertToTurn(lm, max(0, p.Turn-1)); rerr != nil {
-			log.Printf("revert narrator turn %q: %v", lm.ID, rerr)
+			log.Errorf("server: revert narrator turn %q: %v", lm.ID, rerr)
 			p.Error = "revert failed: " + rerr.Error()
 			_ = s.store.Save(lm)
 		}
@@ -497,7 +542,7 @@ func (s *Server) handlePendingRevert(w http.ResponseWriter, r *http.Request) {
 		lm.Opening = ""
 		lm.Pending = nil
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save revert opening %q: %v", lm.ID, serr)
+			log.Errorf("server: save revert opening %q: %v", lm.ID, serr)
 		}
 
 	case save.FailureRewrite:
@@ -513,7 +558,7 @@ func (s *Server) handlePendingRevert(w http.ResponseWriter, r *http.Request) {
 		}
 		lm.Pending = nil
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save revert rewrite %q: %v", lm.ID, serr)
+			log.Errorf("server: save revert rewrite %q: %v", lm.ID, serr)
 		}
 	}
 
@@ -545,6 +590,7 @@ func (s *Server) handleOpeningGenerate(w http.ResponseWriter, r *http.Request) {
 
 	text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
 	if oerr != nil {
+		log.Errorf("server: match %s opening failed: %v", lm.ID, oerr)
 		lm.Pending = &save.PendingFailure{
 			Kind:  save.FailureOpening,
 			Error: oerr.Error(),
@@ -554,7 +600,7 @@ func (s *Server) handleOpeningGenerate(w http.ResponseWriter, r *http.Request) {
 		lm.Pending = nil
 	}
 	if serr := s.store.Save(lm); serr != nil {
-		log.Printf("save opening %q: %v", lm.ID, serr)
+		log.Errorf("server: save opening %q: %v", lm.ID, serr)
 	}
 	s.renderAppShell(w, r, lm)
 }
@@ -632,6 +678,7 @@ func (s *Server) handleTurnRevert(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, rerr.Error(), http.StatusBadRequest)
 		return
 	}
+	log.Infof("server: match %s reverted to turn %d", lm.ID, turnNum)
 	s.renderAppShell(w, r, lm)
 }
 
@@ -640,6 +687,7 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 
 	foeChoice, err := s.agents.ChooseAction(ctx, m)
 	if err != nil {
+		log.Errorf("server: match %s actor failed: %v", lm.ID, err)
 		c := playerChoice
 		lm.Pending = &save.PendingFailure{
 			Kind:         save.FailureActor,
@@ -647,12 +695,13 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 			Error:        err.Error(),
 		}
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save actor failure %q: %v", lm.ID, serr)
+			log.Errorf("server: save actor failure %q: %v", lm.ID, serr)
 		}
 		return
 	}
 
 	if _, err := m.Step(playerChoice, foeChoice); err != nil {
+		log.Errorf("server: match %s step failed: %v", lm.ID, err)
 		c := playerChoice
 		lm.Pending = &save.PendingFailure{
 			Kind:         save.FailureActor,
@@ -660,16 +709,20 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 			Error:        err.Error(),
 		}
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save step failure %q: %v", lm.ID, serr)
+			log.Errorf("server: save step failure %q: %v", lm.ID, serr)
 		}
 		return
 	}
 
+	if m.Outcome != combat.OutcomeOngoing {
+		log.Infof("server: match %s finished on turn %d (%s)", lm.ID, m.Turn, m.Outcome)
+	}
+
 	if err := s.store.RecordTurnState(lm); err != nil {
-		log.Printf("record turn snapshot %q: %v", lm.ID, err)
+		log.Errorf("server: record turn snapshot %q: %v", lm.ID, err)
 	}
 	if err := s.store.Save(lm); err != nil {
-		log.Printf("save turn %q: %v", lm.ID, err)
+		log.Errorf("server: save turn %q: %v", lm.ID, err)
 	}
 
 	if !s.agents.NarratorEnabled() {
@@ -678,20 +731,21 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 
 	text, nerr := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, m.Turn, nil, nil)
 	if nerr != nil {
+		log.Errorf("server: match %s narrator turn %d failed: %v", lm.ID, m.Turn, nerr)
 		lm.Pending = &save.PendingFailure{
 			Kind:  save.FailureNarrator,
 			Turn:  m.Turn,
 			Error: nerr.Error(),
 		}
 		if serr := s.store.Save(lm); serr != nil {
-			log.Printf("save narrator failure %q: %v", lm.ID, serr)
+			log.Errorf("server: save narrator failure %q: %v", lm.ID, serr)
 		}
 		return
 	}
 
 	m.History[m.Turn-1].Narration = text
 	if err := s.store.Save(lm); err != nil {
-		log.Printf("save narration %q: %v", lm.ID, err)
+		log.Errorf("server: save narration %q: %v", lm.ID, err)
 	}
 }
 
@@ -707,6 +761,7 @@ func (s *Server) runSequentialRewriteLocked(
 	if startAt == 0 {
 		text, err := s.agents.NarrateOpening(ctx, m, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
 		if err != nil {
+			log.Errorf("server: match %s rewrite opening failed: %v", lm.ID, err)
 			lm.Pending = &save.PendingFailure{
 				Kind:             save.FailureRewrite,
 				Turn:             0,
@@ -728,6 +783,7 @@ func (s *Server) runSequentialRewriteLocked(
 		postYou, postFoe := s.snapshotOpponents(lm, k)
 		text, err := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, k, postYou, postFoe)
 		if err != nil {
+			log.Errorf("server: match %s rewrite turn %d failed: %v", lm.ID, k, err)
 			lm.Pending = &save.PendingFailure{
 				Kind:             save.FailureRewrite,
 				Turn:             k,
@@ -1063,4 +1119,19 @@ func lanIPs() []string {
 		}
 	}
 	return ips
+}
+
+func isStaticPath(p string) bool {
+	return strings.HasPrefix(p, "/assets/") || strings.Contains(p, "/portrait/")
+}
+
+func formatDuration(d time.Duration) string {
+	switch {
+	case d >= time.Second:
+		return d.Round(10 * time.Millisecond).String()
+	case d >= time.Millisecond:
+		return d.Round(time.Millisecond).String()
+	default:
+		return d.Round(time.Microsecond).String()
+	}
 }

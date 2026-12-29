@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zendev-sh/goai"
@@ -26,6 +27,7 @@ type actorDecision struct {
 
 // Client manages the OpenRouter-backed actor and narrator agents via goai.
 type Client struct {
+	mu     sync.RWMutex
 	cfg    config.Config
 	apiKey string
 }
@@ -38,14 +40,40 @@ func New(cfg config.Config) *Client {
 	}
 }
 
+// UpdateConfig replaces the active LLM, actor, and narrator settings.
+func (c *Client) UpdateConfig(cfg config.Config) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.cfg = cfg
+	c.apiKey = cfg.ResolveAPIKey()
+	c.mu.Unlock()
+}
+
+func (c *Client) snapshot() (config.Config, string) {
+	c.mu.RLock()
+	cfg, key := c.cfg, c.apiKey
+	c.mu.RUnlock()
+	return cfg, key
+}
+
 // NarratorEnabled reports whether turn narration is enabled in config.
 func (c *Client) NarratorEnabled() bool {
-	return c != nil && c.cfg.Narrator.Enabled
+	if c == nil {
+		return false
+	}
+	cfg, _ := c.snapshot()
+	return cfg.Narrator.Enabled
 }
 
 // OpeningEnabled reports whether Turn 0 opening narration is enabled in config.
 func (c *Client) OpeningEnabled() bool {
-	return c.NarratorEnabled() && c.cfg.Narrator.Opening
+	if c == nil {
+		return false
+	}
+	cfg, _ := c.snapshot()
+	return cfg.Narrator.Enabled && cfg.Narrator.Opening
 }
 
 // ChooseAction asks the actor model to select a legal combat.Choice for the foe.
@@ -54,15 +82,16 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 	if c == nil {
 		return combat.Choice{}, errors.New("actor agent not configured")
 	}
-	modelCfg := c.cfg.ResolveModel(c.cfg.Actor.Model)
-	model, opts, err := c.modelAndOptions(modelCfg)
+	cfg, apiKey := c.snapshot()
+	modelCfg := cfg.ResolveModel(cfg.Actor.Model)
+	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
 		return combat.Choice{}, fmt.Errorf("actor config: %w", err)
 	}
 
-	sys := buildActorSystem(c.cfg.Actor.Context.System)
-	userPrompt := buildActorUserPrompt(m, c.cfg.Actor.Context.Deltas)
-	msgs := appendPostMessages([]provider.Message{goai.UserMessage(userPrompt)}, c.cfg.Actor.Context.Post)
+	sys := buildActorSystem(cfg.Actor.Context.System)
+	userPrompt := buildActorUserPrompt(m, cfg.Actor.Context.Deltas)
+	msgs := appendPostMessages([]provider.Message{goai.UserMessage(userPrompt)}, cfg.Actor.Context.Post)
 
 	callOpts := append([]goai.Option{
 		goai.WithSystem(sys),
@@ -93,7 +122,7 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 		goai.UserMessage(userPrompt),
 		goai.AssistantMessage(mustJSON(choice)),
 		goai.UserMessage(fmt.Sprintf("Invalid choice (%v). Return a valid choice from the listed actions and targets.", valErr)),
-	}, c.cfg.Actor.Context.Post)
+	}, cfg.Actor.Context.Post)
 	retryOpts := append([]goai.Option{
 		goai.WithSystem(sys),
 		goai.WithMessages(retryMsgs...),
@@ -119,17 +148,21 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 // NarrateOpening generates an optional Turn 0 opening scene for a new match.
 // userPrompt is an optional user-supplied scene outline, included only if non-empty.
 func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, foeID, userPrompt string) (string, error) {
-	if !c.NarratorEnabled() {
+	if c == nil {
 		return "", nil
 	}
-	modelCfg := c.cfg.ResolveModel(c.cfg.Narrator.Model)
-	model, opts, err := c.modelAndOptions(modelCfg)
+	cfg, apiKey := c.snapshot()
+	if !cfg.Narrator.Enabled {
+		return "", nil
+	}
+	modelCfg := cfg.ResolveModel(cfg.Narrator.Model)
+	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := buildOpeningSystem(c.cfg.Narrator.Context.System, c.cfg.Narrator.Context.Opening)
-	msgs := appendPostMessages(buildOpeningMessages(m, playerID, foeID, userPrompt), c.cfg.Narrator.Context.Post)
+	sys := buildOpeningSystem(cfg.Narrator.Context.System, cfg.Narrator.Context.Opening)
+	msgs := appendPostMessages(buildOpeningMessages(m, playerID, foeID, userPrompt), cfg.Narrator.Context.Post)
 
 	callOpts := append([]goai.Option{
 		goai.WithSystem(sys),
@@ -160,20 +193,24 @@ func (c *Client) NarrateTurn(
 	turnNum int,
 	postPlayer, postFoe sen.Opponent,
 ) (string, error) {
-	if !c.NarratorEnabled() {
+	if c == nil {
+		return "", nil
+	}
+	cfg, apiKey := c.snapshot()
+	if !cfg.Narrator.Enabled {
 		return "", nil
 	}
 	if turnNum < 1 || turnNum > len(m.History) {
 		return "", fmt.Errorf("invalid turn %d for narration", turnNum)
 	}
 
-	modelCfg := c.cfg.ResolveModel(c.cfg.Narrator.Model)
-	model, opts, err := c.modelAndOptions(modelCfg)
+	modelCfg := cfg.ResolveModel(cfg.Narrator.Model)
+	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
 		return "", fmt.Errorf("narrator config: %w", err)
 	}
 
-	sys := buildNarratorSystem(c.cfg.Narrator.Context.System)
+	sys := buildNarratorSystem(cfg.Narrator.Context.System)
 	msgs := appendPostMessages(buildNarratorMessages(
 		m,
 		playerID,
@@ -181,11 +218,11 @@ func (c *Client) NarrateTurn(
 		opening,
 		openingPrompt,
 		turnNum,
-		c.cfg.Narrator.Context.Messages,
-		c.cfg.Narrator.Context.Deltas,
+		cfg.Narrator.Context.Messages,
+		cfg.Narrator.Context.Deltas,
 		postPlayer,
 		postFoe,
-	), c.cfg.Narrator.Context.Post)
+	), cfg.Narrator.Context.Post)
 
 	callOpts := append([]goai.Option{
 		goai.WithSystem(sys),
@@ -205,8 +242,8 @@ func (c *Client) NarrateTurn(
 	return text, nil
 }
 
-func (c *Client) modelAndOptions(m config.ModelConfig) (provider.LanguageModel, []goai.Option, error) {
-	if c.apiKey == "" {
+func modelAndOptions(apiKey string, m config.ModelConfig) (provider.LanguageModel, []goai.Option, error) {
+	if apiKey == "" {
 		return nil, nil, errors.New("missing OpenRouter API key (set llm.api_key or OPENROUTER_API_KEY)")
 	}
 	if m.ID == "" {
@@ -215,7 +252,7 @@ func (c *Client) modelAndOptions(m config.ModelConfig) (provider.LanguageModel, 
 
 	lm := openrouter.Chat(
 		m.ID,
-		openrouter.WithAPIKey(c.apiKey),
+		openrouter.WithAPIKey(apiKey),
 		openrouter.WithHeaders(map[string]string{
 			"X-Title": "sen2",
 		}),

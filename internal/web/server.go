@@ -3,15 +3,19 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/signal"
 	"path"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/charadev96/sen2/internal/agent"
@@ -109,7 +113,48 @@ func Run(addr, savesDir, configPath string, lan bool) error {
 		log.Infof("server: lan   http://%s", net.JoinHostPort(host, port))
 	}
 
-	return http.Serve(ln, srv)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	lastCfg := cfg
+	go func() {
+		err := config.Watch(ctx, configPath, func(next config.Config) {
+			if config.RuntimeEqual(lastCfg, next) {
+				return
+			}
+			lastCfg = next
+			agents.UpdateConfig(next)
+			if next.ResolveAPIKey() == "" {
+				log.Warnf("server: missing OpenRouter API key (set llm.api_key or OPENROUTER_API_KEY)")
+			}
+			if next.Narrator.Enabled {
+				log.Infof("server: config reloaded (actor %q, narrator %q)", next.Actor.Model, next.Narrator.Model)
+			} else {
+				log.Infof("server: config reloaded (actor %q, narrator disabled)", next.Actor.Model)
+			}
+		}, func(werr error) {
+			log.Errorf("server: config reload failed: %v", werr)
+		})
+		if err != nil {
+			log.Warnf("server: config watcher unavailable: %v", err)
+		}
+	}()
+
+	httpServer := &http.Server{Handler: srv}
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if serr := httpServer.Shutdown(shutCtx); serr != nil {
+			log.Warnf("server: shutdown: %v", serr)
+		}
+	}()
+
+	err = httpServer.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 func resolveListenAddr(addr string, lan bool) string {

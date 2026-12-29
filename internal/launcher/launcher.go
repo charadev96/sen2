@@ -3,6 +3,7 @@ package launcher
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,8 +12,10 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/charadev96/sen2/internal/config"
 	"github.com/charadev96/sen2/internal/log"
@@ -42,7 +45,8 @@ type opponentSpec struct {
 
 // Run loads config, resolves and verifies all configured opponent packages,
 // builds the sen2 server binary with static opponent imports, and executes it
-// (unless opts.BuildOnly is true).
+// (unless opts.BuildOnly is true). While running, it watches config for
+// opponent list changes and automatically recompiles and restarts the server.
 func Run(opts Options) error {
 	if opts.Stdout == nil {
 		opts.Stdout = os.Stdout
@@ -60,7 +64,21 @@ func Run(opts Options) error {
 		opts.Addr = ":8080"
 	}
 
-	binPath, err := Build(opts)
+	absConfig, err := filepath.Abs(opts.ConfigPath)
+	if err != nil {
+		return fmt.Errorf("resolve config path: %w", err)
+	}
+	opts.ConfigPath = absConfig
+
+	cfg, err := config.Load(absConfig)
+	if err != nil {
+		return err
+	}
+
+	runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	binPath, err := buildBinary(runCtx, opts, cfg, defaultBinName())
 	if err != nil {
 		return err
 	}
@@ -73,61 +91,163 @@ func Run(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("resolve saves dir: %w", err)
 	}
-	absConfig, err := filepath.Abs(opts.ConfigPath)
-	if err != nil {
-		return fmt.Errorf("resolve config path: %w", err)
-	}
 
 	runArgs := []string{"-addr", opts.Addr, "-saves", absSaves, "-config", absConfig}
 	if opts.LAN {
 		runArgs = append(runArgs, "-lan")
 	}
-	cmd := exec.Command(binPath, runArgs...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = opts.Stdout
-	cmd.Stderr = opts.Stderr
 
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start sen2 server: %w", err)
+	child, err := startChild(binPath, runArgs, opts.Stdout, opts.Stderr)
+	if err != nil {
+		return err
 	}
 
-	sigCh := make(chan os.Signal, 2)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigCh)
+	activeOpponents := slices.Clone(cfg.Opponents)
+	rebuildCh := make(chan config.Config, 1)
 
-	doneCh := make(chan error, 1)
 	go func() {
-		doneCh <- cmd.Wait()
+		err := config.Watch(runCtx, absConfig, func(next config.Config) {
+			select {
+			case <-rebuildCh:
+			default:
+			}
+			rebuildCh <- next
+		}, nil)
+		if err != nil {
+			log.Warnf("launcher: config watcher unavailable: %v", err)
+		}
 	}()
 
-	select {
-	case err := <-doneCh:
-		return err
-	case sig := <-sigCh:
-		_ = cmd.Process.Signal(sig)
-		return <-doneCh
+	for {
+		select {
+		case err := <-child.done:
+			if runCtx.Err() != nil {
+				return nil
+			}
+			return err
+
+		case <-runCtx.Done():
+			child.stop(5 * time.Second)
+			return nil
+
+		case nextCfg := <-rebuildCh:
+			if sameOpponents(nextCfg.Opponents, activeOpponents) {
+				continue
+			}
+
+			log.Infof("launcher: opponents changed, rebuilding server")
+			nextBin, err := buildBinary(runCtx, opts, nextCfg, stagingBinName())
+			if runCtx.Err() != nil {
+				_ = os.Remove(filepath.Join(filepath.Dir(binPath), stagingBinName()))
+				child.stop(5 * time.Second)
+				return nil
+			}
+			if err != nil {
+				_ = os.Remove(filepath.Join(filepath.Dir(binPath), stagingBinName()))
+				log.Errorf("launcher: rebuild failed (keeping current server): %v", err)
+				continue
+			}
+
+			log.Infof("launcher: restarting server with updated opponents")
+			child.stop(5 * time.Second)
+			if err := os.Rename(nextBin, binPath); err != nil {
+				_ = os.Remove(nextBin)
+				log.Errorf("launcher: swap binary failed: %v", err)
+			} else {
+				activeOpponents = slices.Clone(nextCfg.Opponents)
+			}
+
+			nextChild, err := startChild(binPath, runArgs, opts.Stdout, opts.Stderr)
+			if err != nil {
+				return err
+			}
+			child = nextChild
+		}
 	}
+}
+
+type childProc struct {
+	cmd  *exec.Cmd
+	done chan error
+}
+
+func startChild(binPath string, runArgs []string, stdout, stderr io.Writer) (*childProc, error) {
+	cmd := exec.Command(binPath, runArgs...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		return nil, fmt.Errorf("start sen2 server: %w", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+	return &childProc{cmd: cmd, done: done}, nil
+}
+
+func (c *childProc) stop(timeout time.Duration) {
+	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+		return
+	}
+	_ = c.cmd.Process.Signal(syscall.SIGTERM)
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-c.done:
+	case <-timer.C:
+		_ = c.cmd.Process.Kill()
+		<-c.done
+	}
+}
+
+func defaultBinName() string {
+	if runtime.GOOS == "windows" {
+		return "sen2-server.exe"
+	}
+	return "sen2-server"
+}
+
+func stagingBinName() string {
+	if runtime.GOOS == "windows" {
+		return "sen2-server.next.exe"
+	}
+	return "sen2-server.next"
+}
+
+func sameOpponents(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	ac := slices.Clone(a)
+	bc := slices.Clone(b)
+	slices.Sort(ac)
+	slices.Sort(bc)
+	return slices.Equal(ac, bc)
 }
 
 // Build generates the runner module with blank imports for every opponent in
 // opts.ConfigPath, verifies all opponent packages, and builds the server binary.
 func Build(opts Options) (string, error) {
+	if opts.ConfigPath == "" {
+		opts.ConfigPath = "data/config.yaml"
+	}
+	cfg, err := config.Load(opts.ConfigPath)
+	if err != nil {
+		return "", err
+	}
+	return buildBinary(context.Background(), opts, cfg, defaultBinName())
+}
+
+func buildBinary(ctx context.Context, opts Options, cfg config.Config, binName string) (string, error) {
 	if opts.Stdout == nil {
 		opts.Stdout = os.Stdout
 	}
 	if opts.Stderr == nil {
 		opts.Stderr = os.Stderr
 	}
-	if opts.ConfigPath == "" {
-		opts.ConfigPath = "data/config.yaml"
-	}
 
 	repoRoot, modPath, goVer, err := findModuleRoot()
-	if err != nil {
-		return "", err
-	}
-
-	cfg, err := config.Load(opts.ConfigPath)
 	if err != nil {
 		return "", err
 	}
@@ -176,19 +296,19 @@ func Build(opts Options) (string, error) {
 	if len(remoteTargets) > 0 {
 		log.Infof("launcher: fetching opponent packages %v", remoteTargets)
 		args := append([]string{"get"}, remoteTargets...)
-		if err := runGo(buildDir, opts.Stdout, opts.Stderr, args...); err != nil {
+		if err := runGo(ctx, buildDir, opts.Stdout, opts.Stderr, args...); err != nil {
 			return "", fmt.Errorf("fetch opponent packages: %w", err)
 		}
 	}
 
 	// Tidy dependencies for the generated runner module.
-	if err := runGo(buildDir, opts.Stdout, opts.Stderr, "mod", "tidy"); err != nil {
+	if err := runGo(ctx, buildDir, opts.Stdout, opts.Stderr, "mod", "tidy"); err != nil {
 		return "", fmt.Errorf("tidy runner module: %w", err)
 	}
 
 	// Verify every configured opponent package resolves to a valid Go package.
 	for _, sp := range specs {
-		if err := verifyPackage(buildDir, sp.pkgPath); err != nil {
+		if err := verifyPackage(ctx, buildDir, sp.pkgPath); err != nil {
 			return "", fmt.Errorf("verify opponent package %q: %w", sp.raw, err)
 		}
 	}
@@ -200,15 +320,11 @@ func Build(opts Options) (string, error) {
 			testArgs = append(testArgs, sp.pkgPath)
 		}
 		log.Infof("launcher: testing %d opponent package(s)", len(specs))
-		if err := runGo(buildDir, opts.Stdout, opts.Stderr, testArgs...); err != nil {
+		if err := runGo(ctx, buildDir, opts.Stdout, opts.Stderr, testArgs...); err != nil {
 			return "", fmt.Errorf("test opponent packages: %w", err)
 		}
 	}
 
-	binName := "sen2-server"
-	if runtime.GOOS == "windows" {
-		binName += ".exe"
-	}
 	binPath := filepath.Join(buildDir, binName)
 
 	if len(specs) == 0 {
@@ -216,7 +332,7 @@ func Build(opts Options) (string, error) {
 	} else {
 		log.Infof("launcher: building server with %d opponent package(s)", len(specs))
 	}
-	if err := runGo(buildDir, opts.Stdout, opts.Stderr, "build", "-o", binPath, "."); err != nil {
+	if err := runGo(ctx, buildDir, opts.Stdout, opts.Stderr, "build", "-o", binPath, "."); err != nil {
 		return "", fmt.Errorf("build sen2 server: %w", err)
 	}
 	return binPath, nil
@@ -376,8 +492,8 @@ func writeRunnerMain(buildDir, modPath string, specs []opponentSpec) error {
 	return os.WriteFile(filepath.Join(buildDir, "main.go"), []byte(b.String()), 0o644)
 }
 
-func verifyPackage(buildDir, pkgPath string) error {
-	cmd := exec.Command("go", "list", "-f", "{{.ImportPath}}", pkgPath)
+func verifyPackage(ctx context.Context, buildDir, pkgPath string) error {
+	cmd := exec.CommandContext(ctx, "go", "list", "-f", "{{.ImportPath}}", pkgPath)
 	cmd.Dir = buildDir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -395,8 +511,8 @@ func verifyPackage(buildDir, pkgPath string) error {
 	return nil
 }
 
-func runGo(dir string, stdout, stderr io.Writer, args ...string) error {
-	cmd := exec.Command("go", args...)
+func runGo(ctx context.Context, dir string, stdout, stderr io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = dir
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr

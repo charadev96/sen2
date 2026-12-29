@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -121,6 +122,14 @@ func (c Config) ResolveAPIKey() string {
 		return key
 	}
 	return strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY"))
+}
+
+// RuntimeEqual reports whether two configs have identical non-opponent runtime
+// settings (LLM, Actor, and Narrator).
+func RuntimeEqual(a, b Config) bool {
+	return reflect.DeepEqual(a.LLM, b.LLM) &&
+		reflect.DeepEqual(a.Actor, b.Actor) &&
+		reflect.DeepEqual(a.Narrator, b.Narrator)
 }
 
 // ResolveModel returns the ModelConfig matching id, or a bare ModelConfig

@@ -69,7 +69,7 @@ func Check(factory sen.Factory) []error {
 			addErr("duplicate action ID %q", a.ID)
 		}
 		seenActions[a.ID] = true
-		if a.IsUsable() {
+		if !a.Disabled {
 			usableCount++
 		}
 		switch a.Target.Kind {

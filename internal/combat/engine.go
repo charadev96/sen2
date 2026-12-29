@@ -62,7 +62,7 @@ func (m *Match) UsableActions(side Side) []sen.Action {
 	all := m.Opponent(side).Actions()
 	out := make([]sen.Action, 0, len(all))
 	for _, a := range all {
-		if a.IsUsable() {
+		if !a.Disabled {
 			out = append(out, a)
 		}
 	}
@@ -74,7 +74,7 @@ func (m *Match) UsableTargets(side Side) []sen.Target {
 	all := m.Opponent(side).Targets()
 	out := make([]sen.Target, 0, len(all))
 	for _, t := range all {
-		if t.IsUsable() {
+		if !t.Disabled {
 			out = append(out, t)
 		}
 	}
@@ -254,7 +254,7 @@ func validateChoice(side Side, actor, defender sen.Opponent, choice Choice) (sen
 	if found == nil {
 		return sen.Action{}, nil, fmt.Errorf("%s: unknown action %q", side, choice.Action)
 	}
-	if !found.IsUsable() {
+	if found.Disabled {
 		return sen.Action{}, nil, fmt.Errorf("%s: action %q is not usable", side, choice.Action)
 	}
 
@@ -274,7 +274,7 @@ func validateChoice(side Side, actor, defender sen.Opponent, choice Choice) (sen
 	usable := make([]sen.Target, 0, len(pool))
 	usableIDs := make(map[string]struct{}, len(pool))
 	for _, t := range pool {
-		if t.IsUsable() {
+		if !t.Disabled {
 			usable = append(usable, t)
 			usableIDs[t.ID] = struct{}{}
 		}

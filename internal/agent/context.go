@@ -337,7 +337,7 @@ func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
 		if a.Target.NeedsChoice() {
 			if a.Targets != nil {
 				for _, t := range a.Targets() {
-					if t.IsUsable() {
+					if !t.Disabled {
 						item.Options = append(item.Options, targetOptionJSON{ID: t.ID, Desc: t.Desc})
 					}
 				}

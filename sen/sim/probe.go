@@ -145,7 +145,7 @@ func Probe(opp sen.Opponent, e sen.Effect, opts ProbeOpts) (ProbeResult, error) 
 		targetIDs = opts.Targets
 	} else {
 		for _, t := range base.Targets() {
-			if t.IsUsable() {
+			if !t.Disabled {
 				targetIDs = append(targetIDs, t.ID)
 			}
 		}

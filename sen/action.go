@@ -82,29 +82,19 @@ func RandomSelf(n int) TargetMode {
 
 // Action defines a move an opponent can select on a turn.
 type Action struct {
-	ID      string
-	Desc    string
-	Target  TargetMode
-	Usable  func() bool
-	Targets func() []Target
-	Run     func(ctx *Ctx) (Effect, Result)
-	Counter func(ctx *Ctx, e Effect) (Effect, Result)
-}
-
-// IsUsable reports whether the action can currently be selected.
-func (a Action) IsUsable() bool {
-	return a.Usable == nil || a.Usable()
+	ID       string
+	Desc     string
+	Target   TargetMode
+	Disabled bool
+	Targets  func() []Target
+	Run      func(ctx *Ctx) (Effect, Result)
+	Counter  func(ctx *Ctx, e Effect) (Effect, Result)
 }
 
 // Target defines a selectable target exposed by an opponent or an action.
 type Target struct {
-	ID      string
-	Desc    string
-	Usable  func() bool
-	Receive func(ctx *Ctx, e Effect) Result
-}
-
-// IsUsable reports whether the target can currently be targeted.
-func (t Target) IsUsable() bool {
-	return t.Usable == nil || t.Usable()
+	ID       string
+	Desc     string
+	Disabled bool
+	Receive  func(ctx *Ctx, e Effect) Result
 }

@@ -875,7 +875,7 @@ func buildActions(m *combat.Match) []component.ActionView {
 		out[i] = component.ActionView{
 			ID:         a.ID,
 			Desc:       a.Desc,
-			Usable:     a.IsUsable(),
+			Usable:     !a.Disabled,
 			Target:     a.Target,
 			Badge:      badge,
 			BadgeClass: cls,
@@ -901,7 +901,7 @@ func buildTargetPicker(matchID string, m *combat.Match, actionID, errMsg string)
 	targets := make([]component.TargetView, len(pool))
 	usableCount := 0
 	for i, t := range pool {
-		u := t.IsUsable()
+		u := !t.Disabled
 		if u {
 			usableCount++
 		}
@@ -929,7 +929,7 @@ func buildTargetPicker(matchID string, m *combat.Match, actionID, errMsg string)
 		Action: component.ActionView{
 			ID:         found.ID,
 			Desc:       found.Desc,
-			Usable:     found.IsUsable(),
+			Usable:     !found.Disabled,
 			Target:     found.Target,
 			Badge:      badge,
 			BadgeClass: cls,

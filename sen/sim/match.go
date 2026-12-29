@@ -56,7 +56,7 @@ func (m *Match) LegalChoices(side Side, actionLevel bool) []Choice {
 		pool := m.inner.ActionTargets(side, a)
 		var usableIDs []string
 		for _, t := range pool {
-			if t.IsUsable() {
+			if !t.Disabled {
 				usableIDs = append(usableIDs, t.ID)
 			}
 		}

@@ -336,9 +336,7 @@
 .delta-note {
   font-size: 0.66rem;
   color: var(--text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .delta-sep {

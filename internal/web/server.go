@@ -852,6 +852,22 @@ func (s *Server) runSequentialRewriteLocked(
 	}
 }
 
+func (s *Server) previousOpponents(lm *save.Loaded) (sen.Opponent, sen.Opponent) {
+	turn := len(lm.Match.History)
+	if turn == 0 {
+		return nil, nil
+	}
+	if turn == 1 {
+		_, p, errP := s.reg.Load(lm.Initial.Player)
+		_, f, errF := s.reg.Load(lm.Initial.Foe)
+		if errP != nil || errF != nil {
+			return nil, nil
+		}
+		return p, f
+	}
+	return s.snapshotOpponents(lm, turn-1)
+}
+
 func (s *Server) snapshotOpponents(lm *save.Loaded, turnNum int) (sen.Opponent, sen.Opponent) {
 	if turnNum < 1 || turnNum > len(lm.States) {
 		return nil, nil
@@ -924,6 +940,8 @@ func (s *Server) buildPageData(lm *save.Loaded) component.PageData {
 		}
 	}
 
+	prevPlayer, prevFoe := s.previousOpponents(lm)
+
 	return component.PageData{
 		MatchID:         lm.ID,
 		Turn:            m.Turn,
@@ -933,26 +951,31 @@ func (s *Server) buildPageData(lm *save.Loaded) component.PageData {
 		OpeningAllowed:  s.agents.OpeningEnabled(),
 		NarratorEnabled: narrEnabled,
 		Pending:         component.BuildPendingView(lm.Pending),
-		Player:          buildSide(lm, combat.SidePlayer),
-		Foe:             buildSide(lm, combat.SideFoe),
+		Player:          buildSide(lm, combat.SidePlayer, prevPlayer),
+		Foe:             buildSide(lm, combat.SideFoe, prevFoe),
 		Turns:           turns,
 		Actions:         buildActions(m),
 	}
 }
 
-func buildSide(lm *save.Loaded, side combat.Side) component.SideView {
+func buildSide(lm *save.Loaded, side combat.Side, prevOpp sen.Opponent) component.SideView {
 	m := lm.Match
 	opp := m.Opponent(side)
-	changed := changedMeterPaths(m.History, side)
+	prevMeters := meterDisplays(prevOpp)
 
 	rawMeters := opp.Meters()
 	meters := make([]component.MeterView, len(rawMeters))
 	for i, mt := range rawMeters {
+		changed := false
+		if prevMeters != nil {
+			prev, ok := prevMeters[makeMeterKey(mt)]
+			changed = !ok || prev != mt.Display
+		}
 		meters[i] = component.MeterView{
 			ID:      mt.ID,
 			Display: mt.Display,
 			Group:   mt.Group,
-			Changed: meterChanged(changed, mt),
+			Changed: changed,
 		}
 	}
 
@@ -1061,84 +1084,27 @@ func portraitURL(oppID, relPath string) string {
 	return fmt.Sprintf("/opponents/%s/portrait/%s", url.PathEscape(oppID), clean)
 }
 
-func normalizeMeterKey(s string) string {
-	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(s)), "_", "")
+type meterKey struct {
+	group string
+	id    string
 }
 
-func meterChanged(changed map[string]bool, mt sen.Meter) bool {
-	if len(changed) == 0 {
-		return false
+func makeMeterKey(mt sen.Meter) meterKey {
+	return meterKey{
+		group: strings.TrimSpace(mt.Group),
+		id:    strings.TrimSpace(mt.ID),
 	}
-	id := strings.ToLower(strings.TrimSpace(mt.ID))
-	if changed[id] || changed[normalizeMeterKey(id)] {
-		return true
-	}
-	if g := strings.ToLower(strings.TrimSpace(mt.Group)); g != "" {
-		if changed[g+"."+id] || changed[normalizeMeterKey(g)+"."+normalizeMeterKey(id)] {
-			return true
-		}
-	}
-	return false
 }
 
-func changedMeterPaths(history []combat.TurnDelta, side combat.Side) map[string]bool {
-	out := make(map[string]bool)
-	if len(history) == 0 {
-		return out
+func meterDisplays(opp sen.Opponent) map[meterKey]string {
+	if opp == nil {
+		return nil
 	}
-	last := history[len(history)-1]
-
-	record := func(p string) {
-		key := strings.ToLower(p)
-		out[key] = true
-		out[normalizeMeterKey(key)] = true
-		if root, _, ok := strings.Cut(key, "."); ok {
-			out[root] = true
-			out[normalizeMeterKey(root)] = true
-		}
+	raw := opp.Meters()
+	out := make(map[meterKey]string, len(raw))
+	for _, mt := range raw {
+		out[makeMeterKey(mt)] = mt.Display
 	}
-
-	if side == combat.SidePlayer {
-		for _, c := range last.Actions.Player.Diff {
-			record(c.Path)
-		}
-		if last.Ticks != nil && last.Ticks.Player != nil {
-			for _, c := range last.Ticks.Player.Diff {
-				record(c.Path)
-			}
-		}
-	} else {
-		for _, c := range last.Actions.Foe.Diff {
-			record(c.Path)
-		}
-		if last.Ticks != nil && last.Ticks.Foe != nil {
-			for _, c := range last.Ticks.Foe.Diff {
-				record(c.Path)
-			}
-		}
-	}
-
-	for _, d := range last.Deliveries {
-		if d.To != side {
-			continue
-		}
-		if d.Counter != nil {
-			for _, c := range d.Counter.Diff {
-				record(c.Path)
-			}
-		}
-		if d.Intercept != nil {
-			for _, c := range d.Intercept.Diff {
-				record(c.Path)
-			}
-		}
-		for _, t := range d.Targets {
-			for _, c := range t.Diff {
-				record(c.Path)
-			}
-		}
-	}
-
 	return out
 }
 

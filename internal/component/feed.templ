@@ -279,7 +279,14 @@ templ deliveryTargetsColumn(deliveries []combat.DeliveryDelta, from, to combat.S
 			if d.Intercept != nil {
 				<div class="delta-group">
 					<div class="delta-line delta-line-counter">
-						<span class="delta-key">intercept</span>
+						<span class="delta-key delta-key-icon">
+							if to == combat.SideFoe {
+								@deltaIcon("call_missed_outgoing")
+							} else {
+								@deltaIcon("call_missed")
+							}
+							<span class="delta-key-text">intercept</span>
+						</span>
 						if d.Intercept.Result != "" {
 							<span class={ "delta-val", resultClass(d.Intercept.Result) }>{ string(d.Intercept.Result) }</span>
 						}

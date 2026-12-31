@@ -12,7 +12,9 @@ templ AppShell(data PageData) {
 	<main id="app" class="app">
 		<header class="topbar">
 			<div class="topbar-title">
-				<a class="topbar-back" href="/" aria-label="Back to matches">←</a>
+				<a class="topbar-back" href="/" aria-label="Back to matches">
+					@iconArrowBack()
+				</a>
 				<span id="turn-badge" class="turn-badge">{ fmt.Sprintf("T%d", data.Turn) }</span>
 				<span class="topbar-names">
 					<span>{ data.Player.Name }</span>
@@ -45,9 +47,16 @@ templ AppShell(data PageData) {
 		<div class="command-layer" aria-label="Command panel">
 			@MetersDrawer(data.Foe, data.Player)
 			<section id="action-sheet" class="action-sheet">
-				<div id="sheet-pull-bar" class="sheet-pull-bar" aria-hidden="true">
-					<div id="sheet-pull-fill" class="sheet-pull-fill"></div>
-				</div>
+				<button
+					id="sheet-pull-hint"
+					type="button"
+					class="sheet-pull-hint"
+					aria-label="Close command panel"
+					onclick={ closeCommand() }
+				>
+					<span id="sheet-pull-handle" class="sheet-pull-handle" aria-hidden="true"></span>
+					<span id="sheet-pull-label" class="sheet-pull-label" aria-hidden="true">Pull down</span>
+				</button>
 				<div id="action-sheet-body" class="action-sheet-body">
 					@ActionList(data.MatchID, data.Actions, data.Outcome != "ongoing" || data.Pending != nil)
 				</div>
@@ -57,24 +66,23 @@ templ AppShell(data PageData) {
 }
 
 templ actTriggerButton(ended, hasPending bool) {
-	<button
-		id="act-trigger"
-		type="button"
-		class="act-trigger"
-		onclick={ openCommand() }
-		disabled?={ ended || hasPending }
-	>
-		<span id="act-trigger-fill" class="act-trigger-fill" aria-hidden="true"></span>
-		<span id="act-trigger-label" class="act-trigger-label">
-			if hasPending {
-				Resolve Error
-			} else if ended {
-				Match Ended
-			} else {
-				Actions
-			}
-		</span>
-	</button>
+	if !hasPending {
+		<button
+			id="act-trigger"
+			type="button"
+			class="act-trigger"
+			onclick={ openCommand() }
+			disabled?={ ended }
+		>
+			<span id="act-trigger-label" class="act-trigger-label">
+				if ended {
+					Match Ended
+				} else {
+					Actions
+				}
+			</span>
+		</button>
+	}
 }
 
 templ TurnResult(data PageData) {

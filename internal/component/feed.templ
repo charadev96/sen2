@@ -17,8 +17,16 @@ templ OpeningPremise(matchID, prompt string, disabled bool) {
 	>
 		<div class="turn-card-head">
 			<span>Premise</span>
-			<div class="turn-card-actions">
-				<button type="submit" class="turn-btn" disabled?={ disabled }>Write</button>
+			<div class="turn-card-actions m3-group">
+				<button
+					type="submit"
+					class="turn-btn turn-btn-primary"
+					aria-label="Write opening"
+					title="Write opening"
+					disabled?={ disabled }
+				>
+					@iconGenerate()
+				</button>
 			</div>
 		</div>
 		<textarea
@@ -36,16 +44,29 @@ templ OpeningCard(matchID, opening string, canRewrite bool) {
 		<article class="turn-card">
 			<div class="turn-card-head">
 				<span>Opening</span>
-				<div class="turn-card-actions">
-					<button type="button" class="turn-btn" onclick={ copyNarration() }>Copy</button>
+				<div class="turn-card-actions m3-group">
+					<button
+						type="button"
+						class="turn-btn turn-btn-copy"
+						aria-label="Copy opening"
+						title="Copy"
+						onclick={ copyNarration() }
+					>
+						<span class="icon-default">@iconCopy()</span>
+						<span class="icon-done">@iconCheck()</span>
+					</button>
 					if canRewrite {
 						<button
 							type="button"
 							class="turn-btn"
+							aria-label="Rewrite opening"
+							title="Rewrite"
 							hx-post={ "/matches/" + matchID + "/opening/rewrite" }
 							hx-target="#app"
 							hx-swap="outerSync"
-						>Rewrite</button>
+						>
+							@iconRewrite()
+						</button>
 					}
 				</div>
 			</div>
@@ -63,28 +84,45 @@ templ TurnCard(t TurnView) {
 					<span class="turn-card-outcome">{ FormatOutcome(t.Delta.Outcome) }</span>
 				}
 			</div>
-			<div class="turn-card-actions">
+			<div class="turn-card-actions m3-group">
 				if t.Delta.Narration != "" {
-					<button type="button" class="turn-btn" onclick={ copyNarration() }>Copy</button>
+					<button
+						type="button"
+						class="turn-btn turn-btn-copy"
+						aria-label="Copy narration"
+						title="Copy"
+						onclick={ copyNarration() }
+					>
+						<span class="icon-default">@iconCopy()</span>
+						<span class="icon-done">@iconCheck()</span>
+					</button>
 				}
 				if t.CanRewrite {
 					<button
 						type="button"
 						class="turn-btn"
+						aria-label="Rewrite turn"
+						title="Rewrite"
 						hx-post={ fmt.Sprintf("/matches/%s/turns/%d/rewrite", t.MatchID, t.Delta.Turn) }
 						hx-target="#app"
 						hx-swap="outerSync"
-					>Rewrite</button>
+					>
+						@iconRewrite()
+					</button>
 				}
 				if t.CanRevert {
 					<button
 						type="button"
 						class="turn-btn turn-btn-danger"
+						aria-label="Revert to this turn"
+						title="Revert"
 						hx-post={ fmt.Sprintf("/matches/%s/turns/%d/revert", t.MatchID, t.Delta.Turn) }
 						hx-confirm={ fmt.Sprintf("Revert match to end of Turn %d? Later turns will be removed.", t.Delta.Turn) }
 						hx-target="#app"
 						hx-swap="outerSync"
-					>Revert</button>
+					>
+						@iconRevert()
+					</button>
 				}
 			</div>
 		</div>
@@ -105,7 +143,7 @@ templ TurnCard(t TurnView) {
 				</div>
 				<div class="delta-cols">
 					<div class="delta-col">
-						@actionGroup(t.Delta.Actions.Player)
+						@actionGroup(t.Delta.Actions.Player, combat.SidePlayer)
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SidePlayer, combat.SidePlayer)
 					</div>
 					<div class="delta-col">
@@ -118,7 +156,7 @@ templ TurnCard(t TurnView) {
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SideFoe, combat.SidePlayer)
 					</div>
 					<div class="delta-col">
-						@actionGroup(t.Delta.Actions.Foe)
+						@actionGroup(t.Delta.Actions.Foe, combat.SideFoe)
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SideFoe, combat.SideFoe)
 					</div>
 				</div>
@@ -145,7 +183,7 @@ templ PendingCard(matchID string, p *PendingView) {
 			if p.Error != "" {
 				<div class="pending-error">{ p.Error }</div>
 			}
-			<div class="pending-actions">
+			<div class="pending-actions m3-group">
 				<button
 					type="button"
 					class="pending-btn pending-btn-primary"
@@ -186,11 +224,18 @@ templ narrationText(text string) {
 	</p>
 }
 
-templ actionGroup(a combat.ActionDelta) {
+templ actionGroup(a combat.ActionDelta, side combat.Side) {
 	if a.Action != "" {
 		<div class="delta-group">
 			<div class="delta-line delta-line-action">
-				<span class="delta-key">{ a.Action }</span>
+				<span class="delta-key delta-key-icon">
+					if side == combat.SidePlayer {
+						@deltaIcon("arrow_forward")
+					} else {
+						@deltaIcon("arrow_back")
+					}
+					<span class="delta-key-text">{ a.Action }</span>
+				</span>
 				if a.Result != "" {
 					<span class={ "delta-val", resultClass(a.Result) }>{ string(a.Result) }</span>
 				}
@@ -199,7 +244,7 @@ templ actionGroup(a combat.ActionDelta) {
 				@diffLine(c)
 			}
 			for _, n := range a.Notes {
-				<div class="delta-note">{ n }</div>
+				@noteLine(n)
 			}
 		</div>
 	}
@@ -211,7 +256,14 @@ templ deliveryTargetsColumn(deliveries []combat.DeliveryDelta, from, to combat.S
 			if d.Counter != nil {
 				<div class="delta-group">
 					<div class="delta-line delta-line-counter">
-						<span class="delta-key">{ d.Counter.By + " (counter)" }</span>
+						<span class="delta-key delta-key-icon">
+							if to == combat.SideFoe {
+								@deltaIcon("call_missed_outgoing")
+							} else {
+								@deltaIcon("call_missed")
+							}
+							<span class="delta-key-text">{ d.Counter.By }</span>
+						</span>
 						if d.Counter.Result != "" {
 							<span class={ "delta-val", resultClass(d.Counter.Result) }>{ string(d.Counter.Result) }</span>
 						}
@@ -220,7 +272,7 @@ templ deliveryTargetsColumn(deliveries []combat.DeliveryDelta, from, to combat.S
 						@diffLine(c)
 					}
 					for _, n := range d.Counter.Notes {
-						<div class="delta-note">{ n }</div>
+						@noteLine(n)
 					}
 				</div>
 			}
@@ -236,7 +288,7 @@ templ deliveryTargetsColumn(deliveries []combat.DeliveryDelta, from, to combat.S
 						@diffLine(c)
 					}
 					for _, n := range d.Intercept.Notes {
-						<div class="delta-note">{ n }</div>
+						@noteLine(n)
 					}
 				</div>
 			}
@@ -252,7 +304,7 @@ templ deliveryTargetsColumn(deliveries []combat.DeliveryDelta, from, to combat.S
 						@diffLine(c)
 					}
 					for _, n := range tgt.Notes {
-						<div class="delta-note">{ n }</div>
+						@noteLine(n)
 					}
 				</div>
 			}
@@ -267,10 +319,17 @@ templ tickGroup(tick *combat.TickDelta) {
 				@diffLine(c)
 			}
 			for _, n := range tick.Notes {
-				<div class="delta-note">{ n }</div>
+				@noteLine(n)
 			}
 		</div>
 	}
+}
+
+templ noteLine(n string) {
+	<div class="delta-note">
+		@deltaIcon("edit")
+		<span>{ n }</span>
+	</div>
 }
 
 templ diffLine(c state.Change) {

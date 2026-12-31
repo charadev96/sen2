@@ -22,24 +22,82 @@
   font-display: swap;
 }
 
+@font-face {
+  font-family: "Material Symbols Outlined";
+  src: url("/assets/fonts/MaterialSymbolsOutlined-Variable.ttf") format("truetype");
+  font-weight: 100 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: "Noto Sans JP";
+  src: url("/assets/fonts/NotoSansJP-Variable.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  --bg: #0a0a0c;
-  --surface: #121216;
-  --surface-2: #191920;
-  --border: #24242d;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --text: #e6e6eb;
-  --text-muted: #888896;
-  --text-dim: #5c5c68;
+  /* Material 3 Deep Graphite Dark Scheme */
+  --surface-lowest: #050505;
+  --surface: #0b0b0b;
+  --surface-low: #121212;
+  --surface-container: #181717;
+  --surface-high: #212020;
+  --surface-highest: #2b2a2a;
+  --surface-bright: #333232;
 
-  --accent-bad: #d96b6b;
-  --accent-good: #6bbf8a;
-  --accent-warn: #d4b26a;
-  --accent-focus: #b4b4c4;
+  --on-surface: #e5e2e1;
+  --on-surface-variant: #c8c6c5;
+  --outline: #8d8b8b;
+  --outline-variant: #494c4d;
 
-  --font-sans: "Google Sans", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --primary: #c8c6c5;
+  --on-primary: #262525;
+  --primary-container: #383737;
+  --on-primary-container: #e5e2e1;
+
+  --secondary: #b5cace;
+  --on-secondary: #25383b;
+  --secondary-container: #364a4d;
+  --on-secondary-container: #d0e6ea;
+
+  --tertiary: #bdc6e3;
+  --on-tertiary: #2b344b;
+  --tertiary-container: #3d465f;
+  --on-tertiary-container: #dae2ff;
+
+  --error: #f6958f;
+  --on-error: #71000d;
+  --error-container: #842223;
+  --on-error-container: #ffc3bf;
+
+  --scrim: #000000;
+
+  /* Typography */
+  --font-sans: "Google Sans", "Noto Sans JP", ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font-jp: "Noto Sans JP", "Google Sans", sans-serif;
   --font-mono: "Google Sans Code", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 
+  /* Shape scale */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 16px;
+  --radius-lg: 20px;
+  --radius-xl: 24px;
+  --radius-pill: 9999px;
+
+  /* Connected M3 group geometry */
+  --group-gap: 3px;
+  --group-inner-r: 5px;
+  --group-outer-r: 20px;
+
+  /* Zero-veil sharp micro-grain texture (transparent below median, crisp specks above) */
+  --grain-tex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.15' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1 0 0 0 0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0.24' intercept='-0.12'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+
+  /* Motion */
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
   --ease-sheet: cubic-bezier(0.22, 1, 0.36, 1);
   --sheet-dur: 320ms;
 }
@@ -53,12 +111,13 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #050507;
-  color: var(--text);
+  background: var(--surface-lowest);
+  color: var(--on-surface);
   font-family: var(--font-sans);
-  font-size: 16.5px;
+  font-size: 16px;
   line-height: 1.5;
   overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
 }
 
 button {
@@ -70,7 +129,29 @@ button {
   cursor: pointer;
 }
 
-/* Mobile-only frame (centers neatly if previewed on desktop) */
+.icon {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  font-size: 21px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1em;
+  height: 1em;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  flex: 0 0 auto;
+  user-select: none;
+  font-feature-settings: "liga";
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+}
+
+/* Mobile-first frame (centers cleanly on desktop without borders) */
 .app {
   position: relative;
   display: flex;
@@ -79,9 +160,8 @@ button {
   max-width: 460px;
   height: 100dvh;
   margin: 0 auto;
-  background: var(--bg);
+  background: var(--surface);
   overflow: hidden;
-  border-inline: 1px solid #16161c;
 }
 
 .topbar {
@@ -89,16 +169,40 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 0.75rem;
-  min-height: calc(env(safe-area-inset-top, 0px) + 48px);
-  padding: calc(env(safe-area-inset-top, 0px) + 0.45rem) 1rem 0.45rem;
-  border-bottom: 1px solid var(--border);
-  background: rgba(10, 10, 12, 0.92);
-  font-size: 0.78rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  gap: 0.65rem;
+  min-height: calc(env(safe-area-inset-top, 0px) + 56px);
+  padding: calc(env(safe-area-inset-top, 0px) + 0.5rem) 1rem 0.5rem;
+  background: var(--surface);
+  color: var(--on-surface);
   z-index: 2;
+}
+
+/* Progressive top-only fade and blur over scrolling feeds/lists */
+.app:has(.feed, .match-list-scroll, .new-match-scroll) .topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  background: transparent;
+}
+
+.app:has(.feed, .match-list-scroll, .new-match-scroll) .topbar::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 -14px 0;
+  background: linear-gradient(
+    to bottom,
+    var(--surface) 0%,
+    rgba(11, 11, 11, 0.9) 68%,
+    rgba(11, 11, 11, 0) 100%
+  );
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 68%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 68%, transparent 100%);
+  pointer-events: none;
+  z-index: -1;
 }
 
 .topbar-title {
@@ -114,18 +218,23 @@ button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  color: var(--text-muted);
+  width: 40px;
+  height: 40px;
+  margin-left: -0.35rem;
+  border-radius: var(--radius-pill);
+  color: var(--on-surface-variant);
   text-decoration: none;
-  font-size: 1.05rem;
-  line-height: 1;
+  transition: background 140ms var(--ease-emphasized), color 140ms var(--ease-emphasized);
+}
+
+.topbar-back:hover {
+  background: var(--surface-container);
+  color: var(--on-surface);
 }
 
 .topbar-back:active {
-  background: var(--surface-2);
-  color: var(--text);
+  background: var(--surface-high);
+  color: var(--on-surface);
 }
 
 .topbar-names {
@@ -133,38 +242,65 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text);
+  color: var(--on-surface);
+  font-size: 1.06rem;
   font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.topbar-brand {
+  font-family: var(--font-jp);
+  font-size: 1.14rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+
+.topbar-sub {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--outline);
+  opacity: 0.72;
+  margin-top: 0.08rem;
 }
 
 .topbar-vs {
   font-weight: 400;
-  color: var(--text-dim);
-  text-transform: lowercase;
-  margin-inline: 0.3rem;
+  color: var(--outline);
+  margin-inline: 0.28rem;
 }
 
 .turn-badge {
+  flex: 0 0 auto;
+  padding: 0.2rem 0.6rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-container);
   font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
+  color: var(--on-surface-variant);
 }
 
 .outcome-pill {
-  padding: 0.14rem 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.22rem 0.62rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-highest);
   font-family: var(--font-mono);
   font-size: 0.68rem;
+  font-weight: 500;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--accent-warn);
+  color: var(--on-surface);
   white-space: nowrap;
 }
 
 .outcome-pill-err {
-  border-color: rgba(217, 107, 107, 0.45);
-  color: var(--accent-bad);
+  background: var(--error-container);
+  color: var(--on-error-container);
 }
 
 .htmx-request,
@@ -177,67 +313,159 @@ button {
   flex: 1 1 auto;
   overflow-y: auto;
   overscroll-behavior-y: contain;
-  padding: 1rem 1rem calc(env(safe-area-inset-bottom, 0px) + 1.5rem);
+  padding: 0.45rem 1rem calc(env(safe-area-inset-bottom, 0px) + 1.5rem);
   display: flex;
   flex-direction: column;
-  gap: 0.7rem;
+  gap: 0.65rem;
 }
 
 .empty-state {
-  padding: 2rem 1rem;
+  padding: 3rem 1.25rem;
   text-align: center;
-  color: var(--text-dim);
-  font-size: 0.85rem;
-  line-height: 1.6;
+  color: var(--outline);
+  font-size: 0.9rem;
+  line-height: 1.65;
+}
+
+.empty-state strong {
+  color: var(--on-surface-variant);
+  font-weight: 500;
 }
 
 .empty-state code {
   font-family: var(--font-mono);
-  color: var(--text-muted);
+  font-size: 0.82rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-xs);
+  background: var(--surface-container);
+  color: var(--on-surface-variant);
 }
 
 .sheet-error {
-  margin: 0.5rem 0.9rem 0;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid rgba(217, 107, 107, 0.4);
-  border-radius: 7px;
-  background: rgba(217, 107, 107, 0.1);
-  color: var(--accent-bad);
-  font-size: 0.78rem;
+  margin: 0.5rem 1rem 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--error-container) 55%, var(--surface-container));
+  color: var(--on-error-container);
+  font-size: 0.82rem;
+  line-height: 1.45;
 }
 
+/* M3 Pill Action Buttons */
 .back-btn {
-  padding: 0.65rem 0.95rem;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: var(--text-muted);
-  font-size: 0.82rem;
+  padding: 0.68rem 1.15rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface-highest);
+  color: var(--on-surface);
+  font-size: 0.86rem;
   font-weight: 500;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  letter-spacing: 0.01em;
+  transition: background 140ms var(--ease-emphasized);
+}
+
+.back-btn:hover {
+  background: var(--surface-bright);
 }
 
 .back-btn:active {
-  background: var(--surface-2);
-  border-color: var(--accent-focus);
-  color: var(--text);
+  background: var(--primary-container);
 }
 
 .commit-btn {
-  padding: 0.65rem 1.25rem;
-  border-radius: 8px;
-  background: var(--text);
-  color: var(--bg);
-  font-size: 0.82rem;
+  padding: 0.68rem 1.4rem;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-size: 0.88rem;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  transition: opacity 140ms ease;
+  letter-spacing: 0.01em;
+  transition: opacity 140ms var(--ease-emphasized), background 140ms var(--ease-emphasized), transform 120ms var(--ease-emphasized);
+}
+
+.commit-btn:active:not([disabled]) {
+  background: var(--on-surface);
+  transform: scale(0.98);
 }
 
 .commit-btn[disabled] {
-  opacity: 0.3;
+  background: var(--surface-high);
+  color: var(--outline);
+  opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* M3 Expressive connected button group primitive */
+.m3-group {
+  display: flex;
+  align-items: center;
+  gap: var(--group-gap);
+}
+
+.m3-group > button,
+.m3-group > a {
+  border-radius: var(--group-inner-r);
+}
+
+.m3-group > button:first-of-type,
+.m3-group > a:first-of-type {
+  border-top-left-radius: var(--group-outer-r);
+  border-bottom-left-radius: var(--group-outer-r);
+}
+
+.m3-group > button:last-of-type,
+.m3-group > a:last-of-type {
+  border-top-right-radius: var(--group-outer-r);
+  border-bottom-right-radius: var(--group-outer-r);
+}
+
+/* Progressive blur + fade edge scrim primitives */
+.fade-top,
+.fade-bottom {
+  position: relative;
+}
+
+.fade-top::before,
+.fade-bottom::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: var(--fade-h, 18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.fade-top::before {
+  top: 0;
+  background: linear-gradient(
+    to bottom,
+    rgb(var(--fade-rgb, 18 18 18)) 0%,
+    rgb(var(--fade-rgb, 18 18 18) / 0.9) 48%,
+    rgb(var(--fade-rgb, 18 18 18) / 0) 100%
+  );
+  mask-image: linear-gradient(to bottom, #000 0%, #000 48%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 48%, transparent 100%);
+}
+
+.fade-bottom::after {
+  bottom: 0;
+  background: linear-gradient(
+    to top,
+    rgb(var(--fade-rgb, 18 18 18)) 0%,
+    rgb(var(--fade-rgb, 18 18 18) / 0.9) 48%,
+    rgb(var(--fade-rgb, 18 18 18) / 0) 100%
+  );
+  mask-image: linear-gradient(to top, #000 0%, #000 48%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to top, #000 0%, #000 48%, transparent 100%);
+}
+
+/* Sharp film-grain frosted blur primitive (no bevels or borders) */
+.grain-blur {
+  background-color: var(--grain-bg, rgba(11, 11, 11, 0.28));
+  background-image: var(--grain-tex);
+  background-size: 120px 120px;
+  backdrop-filter: blur(var(--grain-blur, 8px)) saturate(1.35);
+  -webkit-backdrop-filter: blur(var(--grain-blur, 8px)) saturate(1.35);
 }

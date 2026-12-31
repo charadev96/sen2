@@ -7,15 +7,12 @@ templ MatchListPage(data MatchListData) {
 		<main id="app" class="app">
 			<header class="topbar">
 				<div class="topbar-title">
-					<span class="topbar-names">sen2</span>
+					<span class="topbar-names topbar-brand">戦闘</span>
+					<span class="topbar-sub">sen2</span>
 				</div>
 				<span id="match-count" class="turn-badge">{ fmt.Sprintf("%d", len(data.Matches)) }</span>
 			</header>
-			<section id="match-list" class="screen-scroll" aria-label="Matches">
-				<a class="new-match-card" href="/new">
-					<span>+</span>
-					<span>New Match</span>
-				</a>
+			<section id="match-list" class="screen-scroll match-list-scroll" aria-label="Matches">
 				if data.SkippedSaves > 0 {
 					<div class="missing-plugins-card" role="status">
 						<div class="missing-plugins-title">{ FormatIgnoredSaves(data.SkippedSaves, len(data.MissingPlugins)) }</div>
@@ -30,11 +27,6 @@ templ MatchListPage(data MatchListData) {
 				}
 				for _, m := range data.Matches {
 					<div id={ "match-card-" + m.ID } class="match-card">
-						if m.FoePortrait != "" {
-							<div class="match-card-bg" aria-hidden="true">
-								<img src={ m.FoePortrait } alt=""/>
-							</div>
-						}
 						<a class="match-card-link" href={ templ.URL("/matches/" + m.ID) }>
 							<div class="match-card-top">
 								<div class="match-card-title">
@@ -60,22 +52,29 @@ templ MatchListPage(data MatchListData) {
 							type="button"
 							class="match-delete"
 							aria-label="Delete match"
+							title="Delete match"
 							hx-delete={ "/matches/" + m.ID }
 							hx-confirm="Delete this match?"
 							hx-swap="none"
-						>✕</button>
+						>
+							@iconDelete()
+						</button>
 					</div>
 				}
 				if len(data.Matches) == 0 && data.SkippedSaves == 0 {
 					@MatchListEmpty()
 				}
 			</section>
+			<a class="new-match-fab" href="/new">
+				@iconAdd()
+				<span>New match</span>
+			</a>
 		</main>
 	}
 }
 
 templ MatchListEmpty() {
-	<p class="empty-state">No matches yet. Tap <strong>New Match</strong> to start one.</p>
+	<p class="empty-state">No matches yet. Tap <strong>New match</strong> to start one.</p>
 }
 
 templ MatchDeleted(id string, remaining int, showEmpty bool) {
@@ -93,64 +92,79 @@ templ NewMatchPage(data NewMatchData) {
 		<main id="app" class="app">
 			<header class="topbar">
 				<div class="topbar-title">
-					<a class="topbar-back" href="/" aria-label="Back to matches">←</a>
-					<span class="topbar-names">New Match</span>
+					<a class="topbar-back" href="/" aria-label="Back to matches">
+						@iconArrowBack()
+					</a>
+					<span class="topbar-names">New match</span>
 				</div>
 			</header>
-			if data.Error != "" {
-				<div class="sheet-error">{ data.Error }</div>
-			}
 			if len(data.Opponents) == 0 {
 				<section class="screen-scroll">
+					if data.Error != "" {
+						<div class="sheet-error">{ data.Error }</div>
+					}
 					<p class="empty-state">
 						No opponents loaded. Add opponent packages to <code>data/config.yaml</code> and relaunch <code>sen2</code>.
 					</p>
 				</section>
 			} else {
 				<form id="new-match-form" class="new-match-form" method="post" action="/matches">
-					<div class="screen-scroll">
-						<section class="side-section">
-							<h2 class="side-section-title">You</h2>
+					<input id="new-match-player" type="hidden" name="player" value=""/>
+					<input id="new-match-foe" type="hidden" name="foe" value=""/>
+					<div class="new-match-wrap fade-bottom">
+						<div class="screen-scroll new-match-scroll">
+							if data.Error != "" {
+								<div class="sheet-error">{ data.Error }</div>
+							}
 							<div class="opponent-grid">
 								for _, o := range data.Opponents {
-									<label class="opponent-card">
-										<input type="radio" name="player" value={ o.ID } onchange={ syncNewMatchForm() }/>
+									<button
+										type="button"
+										class="opponent-card"
+										data-opp-id={ o.ID }
+										onclick={ pickOpponent(o.ID) }
+									>
 										if o.Portrait != "" {
-											<div class="opponent-card-bg" aria-hidden="true">
-												<img src={ o.Portrait } alt=""/>
-											</div>
+											<img class="opponent-card-img" src={ o.Portrait } alt=""/>
 										}
-										<div class="opponent-card-info">
-											<span class="opponent-card-name">{ o.Name }</span>
-											<span class="opponent-card-id">{ o.ID }</span>
+										<div class="opponent-card-badges" aria-hidden="true">
+											<span class="opp-badge opp-badge-you">You</span>
+											<span class="opp-badge opp-badge-foe">Foe</span>
 										</div>
-									</label>
+										<div class="opponent-card-label">
+											<span class="opponent-card-name">{ o.Name }</span>
+										</div>
+									</button>
 								}
 							</div>
-						</section>
-						<section class="side-section">
-							<h2 class="side-section-title">Foe</h2>
-							<div class="opponent-grid">
-								for _, o := range data.Opponents {
-									<label class="opponent-card">
-										<input type="radio" name="foe" value={ o.ID } onchange={ syncNewMatchForm() }/>
-										if o.Portrait != "" {
-											<div class="opponent-card-bg" aria-hidden="true">
-												<img src={ o.Portrait } alt=""/>
-											</div>
-										}
-										<div class="opponent-card-info">
-											<span class="opponent-card-name">{ o.Name }</span>
-											<span class="opponent-card-id">{ o.ID }</span>
-										</div>
-									</label>
-								}
-							</div>
-						</section>
+						</div>
 					</div>
-					<footer class="new-match-footer">
-						<button id="start-match-btn" type="submit" class="commit-btn" disabled>Start Match</button>
-					</footer>
+					<div class="new-match-bar">
+						<div class="side-toggle m3-group" role="group" aria-label="Select side">
+							<button
+								type="button"
+								class="side-slot is-active"
+								data-slot="player"
+								onclick={ setMatchSlot("player") }
+							>
+								<span class="side-slot-dot" aria-hidden="true"></span>
+								<span>You</span>
+							</button>
+							<button
+								type="button"
+								class="side-slot"
+								data-slot="foe"
+								onclick={ setMatchSlot("foe") }
+							>
+								<span class="side-slot-dot" aria-hidden="true"></span>
+								<span>Foe</span>
+							</button>
+						</div>
+						<button id="start-match-btn" type="submit" class="start-match-fab" disabled>
+							@iconPlay()
+							<span>Start</span>
+						</button>
+					</div>
 				</form>
 			}
 		</main>

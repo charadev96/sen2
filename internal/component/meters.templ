@@ -4,35 +4,29 @@ import "fmt"
 
 templ MetersDrawer(foe, player SideView) {
 	<section id="meters-drawer" class="meters-drawer">
-		<div class="meters-tabs" role="tablist">
-			<button
-				type="button"
-				class="meter-tab is-active"
-				data-side="you"
-				onclick={ switchMeterTab("you") }
-			>
-				{ player.Label }
-				<span class="meter-tab-count">{ fmt.Sprintf("(%d)", len(player.Meters)) }</span>
-			</button>
-			<button
-				type="button"
-				class="meter-tab"
-				data-side="foe"
-				onclick={ switchMeterTab("foe") }
-			>
-				{ foe.Label }
-				<span class="meter-tab-count">{ fmt.Sprintf("(%d)", len(foe.Meters)) }</span>
-			</button>
-			<button
-				type="button"
-				class="drawer-close"
-				aria-label="Close command panel"
-				onclick={ closeCommand() }
-			>✕</button>
-		</div>
 		<div id="meter-track" class="meter-track">
 			@MeterSlide(player)
 			@MeterSlide(foe)
+		</div>
+		<div class="meter-indicators" role="tablist" aria-label="Combatant meters">
+			<button
+				type="button"
+				class="meter-tab meter-indicator is-active"
+				data-side="you"
+				aria-label="Your meters"
+				onclick={ switchMeterTab("you") }
+			>
+				<span class="meter-indicator-bar" aria-hidden="true"></span>
+			</button>
+			<button
+				type="button"
+				class="meter-tab meter-indicator"
+				data-side="foe"
+				aria-label="Foe meters"
+				onclick={ switchMeterTab("foe") }
+			>
+				<span class="meter-indicator-bar" aria-hidden="true"></span>
+			</button>
 		</div>
 	</section>
 }
@@ -54,14 +48,14 @@ templ MeterSlide(side SideView) {
 							for _, card := range col {
 								if card.Group != "" {
 									<div
-										class={ "meter-group", templ.KV("is-changed", card.AllChanged), templ.KV("has-changed", card.HasChanged && !card.AllChanged) }
+										class="meter-group grain-blur"
 										style={ templ.SafeCSS(fmt.Sprintf("--span:%d;", card.Span)) }
 									>
 										<div class="meter-group-head">{ card.Group }</div>
 										<div class="meter-group-items">
 											for _, m := range card.Items {
 												<div id={ meterDOMID(side.TabKey, m) } class={ "meter-row", templ.KV("is-changed", m.Changed) }>
-													<span class="meter-id">{ m.ID }</span>
+													<span class="meter-id"><span class="meter-id-text">{ m.ID }</span></span>
 													<span class="meter-val">{ m.Display }</span>
 												</div>
 											}
@@ -69,8 +63,8 @@ templ MeterSlide(side SideView) {
 									</div>
 								} else {
 									for _, m := range card.Items {
-										<div id={ meterDOMID(side.TabKey, m) } class={ "meter-cell", templ.KV("is-changed", m.Changed) }>
-											<span class="meter-id">{ m.ID }</span>
+										<div id={ meterDOMID(side.TabKey, m) } class={ "meter-cell", "grain-blur", templ.KV("is-changed", m.Changed) }>
+											<span class="meter-id"><span class="meter-id-text">{ m.ID }</span></span>
 											<span class="meter-val">{ m.Display }</span>
 										</div>
 									}

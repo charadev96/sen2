@@ -1,0 +1,45 @@
+package component
+
+templ icon(name string) {
+	<span class="icon" aria-hidden="true">{ name }</span>
+}
+
+templ iconArrowBack() {
+	@icon("arrow_back")
+}
+
+templ iconAdd() {
+	@icon("add")
+}
+
+templ iconDelete() {
+	@icon("delete")
+}
+
+templ iconCopy() {
+	@icon("content_copy")
+}
+
+templ iconCheck() {
+	@icon("check")
+}
+
+templ iconRewrite() {
+	@icon("autorenew")
+}
+
+templ iconRevert() {
+	@icon("undo")
+}
+
+templ iconGenerate() {
+	@icon("auto_awesome")
+}
+
+templ iconPlay() {
+	@icon("play_arrow")
+}
+
+templ deltaIcon(name string) {
+	<span class="icon delta-icon" aria-hidden="true">{ name }</span>
+}

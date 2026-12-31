@@ -29,7 +29,7 @@ func FormatIgnoredSaves(saves, plugins int) string {
 	if plugins == 1 {
 		pluginWord = "plugin"
 	}
-	return fmt.Sprintf("%d %s ignored, missing %d %s", saves, saveWord, plugins, pluginWord)
+	return fmt.Sprintf("Missing %d %s, %d %s ignored", plugins, pluginWord, saves, saveWord)
 }
 
 // MatchCardView describes one saved match on the match selection screen.

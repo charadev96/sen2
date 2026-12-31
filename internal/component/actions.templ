@@ -3,51 +3,52 @@ package component
 import "fmt"
 
 templ ActionList(matchID string, actions []ActionView, ended bool) {
-	<div class="sheet-header">
-		<h3 class="sheet-title">Actions</h3>
-		if ended {
+	if ended {
+		<div class="sheet-header">
 			<span class="outcome-pill">Ended</span>
-		}
-	</div>
-	<div class="sheet-scroll">
-		for _, a := range actions {
-			if a.Target.NeedsChoice() {
-				<button
-					type="button"
-					class="action-item"
-					disabled?={ !a.Usable || ended }
-					hx-get={ "/matches/" + matchID + "/actions/" + a.ID }
-					hx-target="#action-sheet-body"
-					hx-swap="innerHTML"
-				>
-					<div class="action-item-top">
-						<span class="action-name">{ a.ID }</span>
-						<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
-					</div>
-					if a.Desc != "" {
-						<span class="action-desc">{ a.Desc }</span>
-					}
-				</button>
-			} else {
-				<button
-					type="button"
-					class="action-item"
-					disabled?={ !a.Usable || ended }
-					hx-post={ "/matches/" + matchID + "/turn" }
-					hx-vals={ fmt.Sprintf(`{"action":%q}`, a.ID) }
-					hx-target="#action-sheet-body"
-					hx-swap="innerHTML"
-				>
-					<div class="action-item-top">
-						<span class="action-name">{ a.ID }</span>
-						<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
-					</div>
-					if a.Desc != "" {
-						<span class="action-desc">{ a.Desc }</span>
-					}
-				</button>
+		</div>
+	}
+	<div class="action-list-wrap fade-top">
+		<div class="sheet-scroll action-list-scroll">
+			for _, a := range actions {
+				if a.Target.NeedsChoice() {
+					<button
+						type="button"
+						class="action-item"
+						disabled?={ !a.Usable || ended }
+						hx-get={ "/matches/" + matchID + "/actions/" + a.ID }
+						hx-target="#action-sheet-body"
+						hx-swap="innerHTML"
+					>
+						<div class="action-item-top">
+							<span class="action-name">{ a.ID }</span>
+							<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
+						</div>
+						if a.Desc != "" {
+							<span class="action-desc">{ a.Desc }</span>
+						}
+					</button>
+				} else {
+					<button
+						type="button"
+						class="action-item"
+						disabled?={ !a.Usable || ended }
+						hx-post={ "/matches/" + matchID + "/turn" }
+						hx-vals={ fmt.Sprintf(`{"action":%q}`, a.ID) }
+						hx-target="#action-sheet-body"
+						hx-swap="innerHTML"
+					>
+						<div class="action-item-top">
+							<span class="action-name">{ a.ID }</span>
+							<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
+						</div>
+						if a.Desc != "" {
+							<span class="action-desc">{ a.Desc }</span>
+						}
+					</button>
+				}
 			}
-		}
+		</div>
 	</div>
 }
 
@@ -75,40 +76,42 @@ templ TargetPicker(data TargetPickerData) {
 		hx-swap="innerHTML"
 	>
 		<input type="hidden" name="action" value={ data.Action.ID }/>
-		<div class="sheet-scroll">
-			for _, t := range data.Targets {
-				<label class={ "target-option", templ.KV("is-disabled", !t.Usable) }>
-					if data.Multi {
-						<input
-							type="checkbox"
-							name="target"
-							value={ t.ID }
-							disabled?={ !t.Usable }
-							data-unusable={ boolFlag(!t.Usable) }
-							onchange={ syncTargetForm() }
-						/>
-					} else {
-						<input
-							type="radio"
-							name="target"
-							value={ t.ID }
-							disabled?={ !t.Usable }
-							data-unusable={ boolFlag(!t.Usable) }
-							onchange={ syncTargetForm() }
-						/>
-					}
-					<div class="target-option-text">
-						<span class="target-option-id">{ t.ID }</span>
-						if t.Desc != "" {
-							<span class="target-option-desc">{ t.Desc }</span>
+		<div class="target-list-wrap fade-top fade-bottom">
+			<div class="sheet-scroll target-list-scroll">
+				for _, t := range data.Targets {
+					<label class={ "target-option", templ.KV("is-disabled", !t.Usable) }>
+						if data.Multi {
+							<input
+								type="checkbox"
+								name="target"
+								value={ t.ID }
+								disabled?={ !t.Usable }
+								data-unusable={ boolFlag(!t.Usable) }
+								onchange={ syncTargetForm() }
+							/>
+						} else {
+							<input
+								type="radio"
+								name="target"
+								value={ t.ID }
+								disabled?={ !t.Usable }
+								data-unusable={ boolFlag(!t.Usable) }
+								onchange={ syncTargetForm() }
+							/>
 						}
-					</div>
-				</label>
-			}
+						<div class="target-option-text">
+							<span class="target-option-id">{ t.ID }</span>
+							if t.Desc != "" {
+								<span class="target-option-desc">{ t.Desc }</span>
+							}
+						</div>
+					</label>
+				}
+			</div>
 		</div>
 		<div class="target-footer">
-			<span id="target-count" class="target-count">{ fmt.Sprintf("0 / %s selected", targetRangeLabel(data.Min, data.Max)) }</span>
-			<div class="target-footer-actions">
+			<span id="target-count" class="target-count">{ fmt.Sprintf("0 / %s", targetRangeLabel(data.Min, data.Max)) }</span>
+			<div class="target-footer-actions m3-group">
 				<button
 					type="button"
 					class="back-btn"

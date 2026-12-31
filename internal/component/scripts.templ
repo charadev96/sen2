@@ -22,8 +22,12 @@ script syncTargetForm() {
 	if (window.sen2UI) window.sen2UI.syncTargetForm();
 }
 
-script syncNewMatchForm() {
-	if (window.sen2UI) window.sen2UI.syncNewMatchForm();
+script pickOpponent(id string) {
+	if (window.sen2UI) window.sen2UI.pickOpponent(id);
+}
+
+script setMatchSlot(slot string) {
+	if (window.sen2UI) window.sen2UI.setMatchSlot(slot);
 }
 
 script copyNarration() {
@@ -34,11 +38,9 @@ script copyNarration() {
 	const text = p.textContent.trim();
 	if (!text) return;
 	const flash = () => {
-		const prev = btn.textContent;
-		btn.textContent = "Copied";
+		clearTimeout(btn._copyTimer);
 		btn.classList.add("is-copied");
-		setTimeout(() => {
-			btn.textContent = prev;
+		btn._copyTimer = setTimeout(() => {
 			btn.classList.remove("is-copied");
 		}, 1200);
 	};
@@ -61,6 +63,7 @@ script bootSen2UI() {
 	window.__sen2UIBooted = true;
 
 	let activeSide = "you";
+	let activeMatchSlot = "player";
 	let scrollLockSide = null;
 	let scrollLockTimer = 0;
 
@@ -82,14 +85,14 @@ script bootSen2UI() {
 		const totalH = layer.clientHeight;
 		if (totalH <= 0) return;
 
-		const tabs = drawer.querySelector(".meters-tabs");
 		const slide = document.getElementById("meter-slide-" + activeSide);
 		const content = slide && slide.querySelector(".meter-slide-content");
 		if (!content) return;
 
-		const baseH = totalH * 0.5;
-		const maxH = totalH * 0.7;
-		const neededH = (tabs ? tabs.offsetHeight : 0) + content.offsetHeight + 2;
+		const overlap = 24;
+		const baseH = totalH * 0.5 + overlap;
+		const maxH = totalH * 0.7 + overlap;
+		const neededH = content.offsetHeight + 2;
 		const targetH = Math.min(maxH, Math.max(baseH, Math.ceil(neededH)));
 		layer.style.setProperty("--meters-h", targetH + "px");
 	}
@@ -177,7 +180,7 @@ script bootSen2UI() {
 
 		if (countEl) {
 			const range = min === max ? String(min) : min + "–" + max;
-			const nextText = checked.length + " / " + range + " selected";
+			const nextText = checked.length + " / " + range;
 			if (countEl.textContent !== nextText) {
 				countEl.textContent = nextText;
 			}
@@ -197,10 +200,53 @@ script bootSen2UI() {
 	function syncNewMatchForm() {
 		const form = document.getElementById("new-match-form");
 		if (!form) return;
-		const hasPlayer = Boolean(form.querySelector('input[name="player"]:checked'));
-		const hasFoe = Boolean(form.querySelector('input[name="foe"]:checked'));
+		const playerInput = document.getElementById("new-match-player");
+		const foeInput = document.getElementById("new-match-foe");
+		const playerID = playerInput ? playerInput.value : "";
+		const foeID = foeInput ? foeInput.value : "";
+
+		form.querySelectorAll(".side-slot").forEach((btn) => {
+			const slot = btn.dataset.slot;
+			const filled = slot === "player" ? Boolean(playerID) : Boolean(foeID);
+			btn.classList.toggle("is-active", slot === activeMatchSlot);
+			btn.classList.toggle("is-filled", filled);
+		});
+
+		form.querySelectorAll(".opponent-card").forEach((card) => {
+			const id = card.dataset.oppId;
+			card.classList.toggle("is-player", Boolean(playerID) && id === playerID);
+			card.classList.toggle("is-foe", Boolean(foeID) && id === foeID);
+		});
+
 		const btn = document.getElementById("start-match-btn");
-		if (btn) btn.disabled = !(hasPlayer && hasFoe);
+		if (btn) btn.disabled = !(playerID && foeID);
+	}
+
+	function setMatchSlot(slot) {
+		if (slot !== "player" && slot !== "foe") return;
+		activeMatchSlot = slot;
+		syncNewMatchForm();
+	}
+
+	function pickOpponent(id) {
+		const form = document.getElementById("new-match-form");
+		if (!form || !id) return;
+		const playerInput = document.getElementById("new-match-player");
+		const foeInput = document.getElementById("new-match-foe");
+		if (!playerInput || !foeInput) return;
+
+		if (activeMatchSlot === "player") {
+			playerInput.value = id;
+			if (!foeInput.value) {
+				activeMatchSlot = "foe";
+			}
+		} else {
+			foeInput.value = id;
+			if (!playerInput.value) {
+				activeMatchSlot = "player";
+			}
+		}
+		syncNewMatchForm();
 	}
 
 	function bindFeedPullUp() {
@@ -212,15 +258,38 @@ script bootSen2UI() {
 		let startY = 0;
 		let pull = 0;
 		let tracking = false;
+		let lastPull = 0;
+		let lastSX = 1;
+		let lastSY = 1;
+		let lastTY = 0;
+		let jiggleTimer = 0;
 
-		function setPullVisual(px) {
+		function triggerJiggle(btn, px, sx, sy, ty) {
+			const amp = Math.min(1, px / THRESHOLD);
+			btn.style.setProperty("--jx", sx.toFixed(3));
+			btn.style.setProperty("--jy", sy.toFixed(3));
+			btn.style.setProperty("--jty", ty.toFixed(1) + "px");
+			btn.style.setProperty("--jox1", (1 + amp * 0.13).toFixed(3));
+			btn.style.setProperty("--joy1", (1 - amp * 0.11).toFixed(3));
+			btn.style.setProperty("--jox2", (1 - amp * 0.06).toFixed(3));
+			btn.style.setProperty("--joy2", (1 + amp * 0.055).toFixed(3));
+			btn.style.setProperty("--jox3", (1 + amp * 0.03).toFixed(3));
+			btn.style.setProperty("--joy3", (1 - amp * 0.025).toFixed(3));
+
+			clearTimeout(jiggleTimer);
+			btn.classList.remove("is-jiggling");
+			void btn.offsetWidth;
+			btn.classList.add("is-jiggling");
+			jiggleTimer = setTimeout(() => {
+				btn.classList.remove("is-jiggling");
+			}, 560);
+		}
+
+		function setPullVisual(px, jiggle) {
 			const btn = document.getElementById("act-trigger");
-			const fill = document.getElementById("act-trigger-fill");
 			const label = document.getElementById("act-trigger-label");
 			if (!btn || btn.disabled) return;
 
-			const pct = Math.min(100, Math.round((px / THRESHOLD) * 100));
-			if (fill) fill.style.width = pct + "%";
 			btn.classList.toggle("is-ready", px >= THRESHOLD);
 			if (label) {
 				if (px >= THRESHOLD) {
@@ -231,6 +300,38 @@ script bootSen2UI() {
 					label.textContent = "Actions";
 				}
 			}
+
+			if (px > 0) {
+				clearTimeout(jiggleTimer);
+				btn.classList.remove("is-jiggling");
+				const p = Math.min(1, px / THRESHOLD);
+				const over = Math.max(0, (px - THRESHOLD) / 34);
+				const sx = 1 - p * 0.16 - over * 0.05;
+				const sy = 1 + p * 0.12 + over * 0.04;
+				const ty = -px * 0.14;
+				btn.style.transition = "none";
+				btn.style.transform =
+					"translateX(-50%) translateY(" + ty.toFixed(1) + "px) scaleX(" + sx.toFixed(3) + ") scaleY(" + sy.toFixed(3) + ")";
+				lastPull = px;
+				lastSX = sx;
+				lastSY = sy;
+				lastTY = ty;
+			} else {
+				const prevPull = lastPull;
+				const prevSX = lastSX;
+				const prevSY = lastSY;
+				const prevTY = lastTY;
+				lastPull = 0;
+				lastSX = 1;
+				lastSY = 1;
+				lastTY = 0;
+				btn.style.transition = "";
+				btn.style.transform = "";
+				if (jiggle && prevPull > 6) {
+					triggerJiggle(btn, prevPull, prevSX, prevSY, prevTY);
+				}
+			}
+
 			feed.style.transform = px > 0 ? "translateY(" + (-px * 0.22) + "px)" : "";
 		}
 
@@ -240,7 +341,8 @@ script bootSen2UI() {
 
 		feed.addEventListener("touchstart", (e) => {
 			if (getApp()?.classList.contains("is-command")) return;
-			if (document.getElementById("act-trigger")?.disabled) return;
+			const trigger = document.getElementById("act-trigger");
+			if (!trigger || trigger.disabled) return;
 			if (!atBottom() || e.touches.length !== 1) return;
 			tracking = true;
 			startY = e.touches[0].clientY;
@@ -253,12 +355,12 @@ script bootSen2UI() {
 			const dy = startY - e.touches[0].clientY;
 			if (dy <= 0) {
 				pull = 0;
-				setPullVisual(0);
+				setPullVisual(0, false);
 				return;
 			}
 			if (e.cancelable) e.preventDefault();
 			pull = Math.min(dy * 0.45, 92);
-			setPullVisual(pull);
+			setPullVisual(pull, false);
 		}, { passive: false });
 
 		function finishPull() {
@@ -267,7 +369,7 @@ script bootSen2UI() {
 			feed.style.transition = "transform 180ms ease";
 			const shouldOpen = pull >= THRESHOLD;
 			pull = 0;
-			setPullVisual(0);
+			setPullVisual(0, !shouldOpen);
 			if (shouldOpen) setCommand(true);
 		}
 
@@ -278,24 +380,25 @@ script bootSen2UI() {
 		let wheelTimer = 0;
 		feed.addEventListener("wheel", (e) => {
 			if (getApp()?.classList.contains("is-command")) return;
-			if (document.getElementById("act-trigger")?.disabled) return;
+			const trigger = document.getElementById("act-trigger");
+			if (!trigger || trigger.disabled) return;
 			if (e.deltaY <= 0 || !atBottom()) {
 				wheelAcc = 0;
-				setPullVisual(0);
+				setPullVisual(0, false);
 				return;
 			}
 			wheelAcc = Math.min(wheelAcc + e.deltaY * 0.28, 92);
-			setPullVisual(wheelAcc);
+			setPullVisual(wheelAcc, false);
 			clearTimeout(wheelTimer);
 			if (wheelAcc >= THRESHOLD) {
 				wheelAcc = 0;
-				setPullVisual(0);
+				setPullVisual(0, false);
 				setCommand(true);
 				return;
 			}
 			wheelTimer = setTimeout(() => {
 				wheelAcc = 0;
-				setPullVisual(0);
+				setPullVisual(0, true);
 			}, 260);
 		}, { passive: true });
 	}
@@ -305,8 +408,9 @@ script bootSen2UI() {
 		if (!sheet || sheet.dataset.bound) return;
 		sheet.dataset.bound = "1";
 
-		const DEADZONE = 24;
-		const THRESHOLD = 58;
+		const DEADZONE = 18;
+		const REVEAL = 52;
+		const DISMISS = 96;
 		let startY = 0;
 		let pull = 0;
 		let tracking = false;
@@ -320,19 +424,65 @@ script bootSen2UI() {
 
 		function setPullVisual(px, dragging) {
 			const meters = document.getElementById("meters-drawer");
-			const bar = document.getElementById("sheet-pull-bar");
-			const fill = document.getElementById("sheet-pull-fill");
-			const pct = Math.min(100, Math.round((px / THRESHOLD) * 100));
+			const hint = document.getElementById("sheet-pull-hint");
+			const handle = document.getElementById("sheet-pull-handle");
+			const label = document.getElementById("sheet-pull-label");
 
-			if (fill) fill.style.width = pct + "%";
-			if (bar) bar.classList.toggle("is-ready", px >= THRESHOLD);
+			const revealP = Math.min(1, px / REVEAL);
+			const over = Math.max(0, px - REVEAL);
+			const ready = px >= REVEAL;
 
-			if (dragging && px > 0) {
+			if (hint) {
+				hint.classList.toggle("is-ready", ready);
+				if (dragging && px > 0) {
+					hint.style.transition = "none";
+					hint.style.height = Math.round(22 + revealP * 18 + Math.min(over * 0.12, 8)) + "px";
+				} else {
+					hint.style.transition = "";
+					hint.style.height = "";
+				}
+			}
+
+			if (handle) {
+				if (dragging && px > 0) {
+					const hp = Math.min(1, revealP / 0.45);
+					const hsx = 1 + hp * 0.85;
+					const hsy = 1 - hp * 0.55;
+					handle.style.transition = "none";
+					handle.style.opacity = ((1 - hp) * 0.45).toFixed(3);
+					handle.style.transform = "scaleX(" + hsx.toFixed(3) + ") scaleY(" + hsy.toFixed(3) + ")";
+				} else {
+					handle.style.transition = "";
+					handle.style.opacity = "";
+					handle.style.transform = "";
+				}
+			}
+
+			if (label) {
+				label.textContent = ready ? "Release" : "Pull down";
+				if (dragging && px > 0) {
+					const lp = Math.max(0, Math.min(1, (revealP - 0.22) / 0.78));
+					const sy = 0.35 + lp * 0.65;
+					const sx = 0.68 + lp * 0.32;
+					label.style.transition = "none";
+					label.style.opacity = lp.toFixed(3);
+					label.style.transform = "scaleX(" + sx.toFixed(3) + ") scaleY(" + sy.toFixed(3) + ")";
+				} else {
+					label.style.transition = "";
+					label.style.opacity = "";
+					label.style.transform = "";
+				}
+			}
+
+			if (dragging && over > 0) {
+				const r = Math.min(24, over * 0.9).toFixed(1) + "px";
 				sheet.style.transition = "none";
-				sheet.style.transform = "translateY(" + (px * 0.45) + "px)";
+				sheet.style.transform = "translateY(" + (over * 0.68).toFixed(1) + "px)";
 				if (meters) {
 					meters.style.transition = "none";
-					meters.style.transform = "translateY(" + (-px * 0.35) + "px)";
+					meters.style.transform = "translateY(" + (-over * 0.56).toFixed(1) + "px)";
+					meters.style.borderBottomLeftRadius = r;
+					meters.style.borderBottomRightRadius = r;
 				}
 			} else {
 				sheet.style.transition = "";
@@ -340,6 +490,8 @@ script bootSen2UI() {
 				if (meters) {
 					meters.style.transition = "";
 					meters.style.transform = "";
+					meters.style.borderBottomLeftRadius = "";
+					meters.style.borderBottomRightRadius = "";
 				}
 			}
 		}
@@ -366,14 +518,14 @@ script bootSen2UI() {
 				setPullVisual(0, false);
 				return;
 			}
-			pull = Math.min((dy - DEADZONE) * 0.45, 96);
+			pull = Math.min((dy - DEADZONE) * 0.5, DISMISS + 40);
 			setPullVisual(pull, true);
 		}, { passive: false });
 
 		function finishPull() {
 			if (!tracking) return;
 			tracking = false;
-			const shouldClose = pull >= THRESHOLD;
+			const shouldClose = pull >= REVEAL;
 			pull = 0;
 			setPullVisual(0, false);
 			if (shouldClose) setCommand(false);
@@ -393,19 +545,21 @@ script bootSen2UI() {
 				setPullVisual(0, false);
 				return;
 			}
-			wheelAcc = Math.min(wheelAcc + (-e.deltaY) * 0.28, DEADZONE + 96);
+			wheelAcc = Math.min(wheelAcc + (-e.deltaY) * 0.28, DEADZONE + DISMISS + 20);
 			const activePull = Math.max(0, wheelAcc - DEADZONE);
 			setPullVisual(activePull, activePull > 0);
 			clearTimeout(wheelTimer);
-			if (activePull >= THRESHOLD) {
+			if (activePull >= DISMISS) {
 				wheelAcc = 0;
 				setPullVisual(0, false);
 				setCommand(false);
 				return;
 			}
 			wheelTimer = setTimeout(() => {
+				const shouldClose = activePull >= REVEAL;
 				wheelAcc = 0;
 				setPullVisual(0, false);
+				if (shouldClose) setCommand(false);
 			}, 260);
 		}, { passive: true });
 	}
@@ -430,6 +584,7 @@ script bootSen2UI() {
 		}
 		if (freshNewMatchForm) {
 			newMatchForm.dataset.bound = "1";
+			activeMatchSlot = "player";
 			syncNewMatchForm();
 		}
 		if (freshTrack) {
@@ -457,6 +612,8 @@ script bootSen2UI() {
 		},
 		syncTargetForm,
 		syncNewMatchForm,
+		pickOpponent,
+		setMatchSlot,
 	};
 
 	document.body.addEventListener("sen2:focus-side", (e) => {

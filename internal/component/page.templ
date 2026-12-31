@@ -66,23 +66,23 @@ templ AppShell(data PageData) {
 }
 
 templ actTriggerButton(ended, hasPending bool) {
-	if !hasPending {
-		<button
-			id="act-trigger"
-			type="button"
-			class="act-trigger"
-			onclick={ openCommand() }
-			disabled?={ ended }
-		>
-			<span id="act-trigger-label" class="act-trigger-label">
-				if ended {
-					Match Ended
-				} else {
-					Actions
-				}
-			</span>
-		</button>
-	}
+	<button
+		id="act-trigger"
+		type="button"
+		class="act-trigger"
+		onclick={ openCommand() }
+		disabled?={ ended || hasPending }
+	>
+		<span id="act-trigger-label" class="act-trigger-label">
+			if hasPending {
+				Resolve Error
+			} else if ended {
+				Match Ended
+			} else {
+				Actions
+			}
+		</span>
+	</button>
 }
 
 templ TurnResult(data PageData) {

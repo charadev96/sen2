@@ -373,7 +373,7 @@ func (m *Match) resolveTargets(mode sen.TargetMode, chosen []string, usable []se
 }
 
 func runAction(opp sen.Opponent, action sen.Action, targetIDs []string, ctx *sen.Ctx) (sen.Effect, ActionDelta, error) {
-	before, err := state.Snapshot(opp)
+	before, err := state.PublicSnapshot(opp)
 	if err != nil {
 		return sen.Effect{}, ActionDelta{}, err
 	}
@@ -388,7 +388,7 @@ func runAction(opp sen.Opponent, action sen.Action, targetIDs []string, ctx *sen
 		res = sen.Success
 	}
 
-	after, err := state.Snapshot(opp)
+	after, err := state.PublicSnapshot(opp)
 	if err != nil {
 		return sen.Effect{}, ActionDelta{}, err
 	}
@@ -420,12 +420,12 @@ func deliverToFoe(
 
 	// 1. Active same-turn counter on defender's chosen action.
 	if defAction.Counter != nil {
-		before, err := state.Snapshot(defender)
+		before, err := state.PublicSnapshot(defender)
 		if err != nil {
 			return DeliveryDelta{}, err
 		}
 		nextEff, res := defAction.Counter(ctx, eff)
-		after, err := state.Snapshot(defender)
+		after, err := state.PublicSnapshot(defender)
 		if err != nil {
 			return DeliveryDelta{}, err
 		}
@@ -444,13 +444,13 @@ func deliverToFoe(
 
 	// 2. Passive or persistent intercept on defender.
 	if ic, ok := defender.(sen.Interceptor); ok {
-		before, err := state.Snapshot(defender)
+		before, err := state.PublicSnapshot(defender)
 		if err != nil {
 			return DeliveryDelta{}, err
 		}
 		prevEff := eff
 		nextEff, res := ic.Intercept(ctx, eff)
-		after, err := state.Snapshot(defender)
+		after, err := state.PublicSnapshot(defender)
 		if err != nil {
 			return DeliveryDelta{}, err
 		}
@@ -518,12 +518,12 @@ func deliverTargets(
 		if !ok || target.Receive == nil {
 			continue
 		}
-		before, err := state.Snapshot(recipient)
+		before, err := state.PublicSnapshot(recipient)
 		if err != nil {
 			return nil, err
 		}
 		res := target.Receive(ctx, eff)
-		after, err := state.Snapshot(recipient)
+		after, err := state.PublicSnapshot(recipient)
 		if err != nil {
 			return nil, err
 		}
@@ -543,12 +543,12 @@ func runTick(opp sen.Opponent, ctx *sen.Ctx) (*TickDelta, error) {
 		return nil, nil
 	}
 
-	before, err := state.Snapshot(opp)
+	before, err := state.PublicSnapshot(opp)
 	if err != nil {
 		return nil, err
 	}
 	ticker.Tick(ctx)
-	after, err := state.Snapshot(opp)
+	after, err := state.PublicSnapshot(opp)
 	if err != nil {
 		return nil, err
 	}

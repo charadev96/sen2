@@ -21,7 +21,9 @@ func Display(v any) string {
 // Opponent is the core contract implemented by every combatant package.
 // Implementations should use pointer receivers and store persistent combat
 // state in exported struct fields so the engine can snapshot, diff, and
-// serialize them automatically.
+// serialize them automatically. Exported fields tagged `sen:"private"` are
+// still persisted and cloned, but omitted from diffs shown to humans and
+// agents.
 type Opponent interface {
 	Name() string
 	Desc() string

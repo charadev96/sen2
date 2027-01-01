@@ -35,10 +35,10 @@ func Ticks(opp sen.Opponent, n int, seed uint64) iter.Seq[TickStep] {
 				notes []string
 			)
 			if hasTick {
-				before, errB := state.Snapshot(opp)
+				before, errB := state.PublicSnapshot(opp)
 				ctx := sen.NewCtx(rng, turn)
 				ticker.Tick(ctx)
-				after, errA := state.Snapshot(opp)
+				after, errA := state.PublicSnapshot(opp)
 				if errB == nil && errA == nil {
 					diff = state.Diff(before, after)
 				}

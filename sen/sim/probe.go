@@ -79,12 +79,12 @@ func Probe(opp sen.Opponent, e sen.Effect, opts ProbeOpts) (ProbeResult, error) 
 			return ProbeResult{}, fmt.Errorf("probe: action %q has no counter", opts.Counter)
 		}
 
-		before, err := state.Snapshot(base)
+		before, err := state.PublicSnapshot(base)
 		if err != nil {
 			return ProbeResult{}, err
 		}
 		nextEff, cRes := found.Counter(ctx, res.Remaining)
-		after, err := state.Snapshot(base)
+		after, err := state.PublicSnapshot(base)
 		if err != nil {
 			return ProbeResult{}, err
 		}
@@ -103,13 +103,13 @@ func Probe(opp sen.Opponent, e sen.Effect, opts ProbeOpts) (ProbeResult, error) 
 
 	// 2. Passive Intercept.
 	if ic, ok := base.(sen.Interceptor); ok {
-		before, err := state.Snapshot(base)
+		before, err := state.PublicSnapshot(base)
 		if err != nil {
 			return ProbeResult{}, err
 		}
 		prevEff := res.Remaining
 		nextEff, iRes := ic.Intercept(ctx, res.Remaining)
-		after, err := state.Snapshot(base)
+		after, err := state.PublicSnapshot(base)
 		if err != nil {
 			return ProbeResult{}, err
 		}
@@ -170,13 +170,13 @@ func Probe(opp sen.Opponent, e sen.Effect, opts ProbeOpts) (ProbeResult, error) 
 			continue
 		}
 
-		before, err := state.Snapshot(tc)
+		before, err := state.PublicSnapshot(tc)
 		if err != nil {
 			return ProbeResult{}, err
 		}
 		tCtx := sen.NewCtx(rng, turn)
 		tRes := target.Receive(tCtx, res.Remaining)
-		after, err := state.Snapshot(tc)
+		after, err := state.PublicSnapshot(tc)
 		if err != nil {
 			return ProbeResult{}, err
 		}

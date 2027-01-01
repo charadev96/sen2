@@ -126,6 +126,11 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match, side combat.
 		return combat.Choice{}, errors.New("actor agent is disabled")
 	}
 
+	if choice, ok := forcedChoice(m, side); ok {
+		log.Infof("agent: actor %s skipped, chose %s", side, formatChoice(choice))
+		return choice, nil
+	}
+
 	modelCfg := cfg.ResolveModel(resolveModelID(cfg.Actor.Model, ov.Model))
 	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
@@ -321,6 +326,60 @@ func modelAndOptions(apiKey string, m config.ModelConfig) (provider.LanguageMode
 	}
 
 	return lm, opts, nil
+}
+
+func forcedChoice(m *combat.Match, side combat.Side) (combat.Choice, bool) {
+	if m == nil || m.Outcome != combat.OutcomeOngoing {
+		return combat.Choice{}, false
+	}
+	usable := m.UsableActions(side)
+	if len(usable) != 1 {
+		return combat.Choice{}, false
+	}
+
+	action := usable[0]
+	mode := action.Target
+	var choice combat.Choice
+
+	if !mode.NeedsChoice() {
+		choice = combat.Choice{Action: action.ID}
+	} else {
+		if mode.Min <= 0 || mode.Max < mode.Min {
+			return combat.Choice{}, false
+		}
+		var usableIDs []string
+		for _, t := range m.ActionTargets(side, action) {
+			if !t.Disabled {
+				usableIDs = append(usableIDs, t.ID)
+			}
+		}
+
+		minWant, maxWant := mode.Min, mode.Max
+		if len(usableIDs) == 0 {
+			minWant, maxWant = 0, 0
+		} else if !mode.Duplicates {
+			minWant = min(minWant, len(usableIDs))
+			maxWant = min(maxWant, len(usableIDs))
+		}
+
+		switch {
+		case len(usableIDs) == 0:
+			choice = combat.Choice{Action: action.ID}
+		case len(usableIDs) == 1 && minWant == maxWant:
+			targets := make([]string, minWant)
+			for i := range minWant {
+				targets[i] = usableIDs[0]
+			}
+			choice = combat.Choice{Action: action.ID, Targets: targets}
+		default:
+			return combat.Choice{}, false
+		}
+	}
+
+	if m.ValidateChoice(side, choice) != nil {
+		return combat.Choice{}, false
+	}
+	return choice, true
 }
 
 func cleanTargets(in []string) []string {

@@ -1,55 +1,86 @@
 package component
 
-import "fmt"
+import (
+	"fmt"
 
-templ ActionList(matchID string, actions []ActionView, ended bool) {
-	if ended {
+	"github.com/charadev96/sen2/internal/save"
+)
+
+templ ActionList(data ActionListData) {
+	if data.Ended {
 		<div class="sheet-header">
 			<span class="outcome-pill">Ended</span>
 		</div>
-	}
-	<div class="action-list-wrap fade-top">
-		<div class="sheet-scroll action-list-scroll">
-			for _, a := range actions {
-				if a.Target.NeedsChoice() {
-					<button
-						type="button"
-						class="action-item"
-						disabled?={ !a.Usable || ended }
-						hx-get={ "/matches/" + matchID + "/actions/" + a.ID }
-						hx-target="#action-sheet-body"
-						hx-swap="innerHTML"
-					>
-						<div class="action-item-top">
-							<span class="action-name">{ a.ID }</span>
-							<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
-						</div>
-						if a.Desc != "" {
-							<span class="action-desc">{ a.Desc }</span>
-						}
-					</button>
-				} else {
-					<button
-						type="button"
-						class="action-item"
-						disabled?={ !a.Usable || ended }
-						hx-post={ "/matches/" + matchID + "/turn" }
-						hx-vals={ fmt.Sprintf(`{"action":%q}`, a.ID) }
-						hx-target="#action-sheet-body"
-						hx-swap="innerHTML"
-					>
-						<div class="action-item-top">
-							<span class="action-name">{ a.ID }</span>
-							<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
-						</div>
-						if a.Desc != "" {
-							<span class="action-desc">{ a.Desc }</span>
-						}
-					</button>
-				}
+	} else if data.Controller == save.ControllerHumanVsHuman {
+		<div class="sheet-header sheet-header-split">
+			<span class="sheet-actor-pill">{ sideSlotLabel(data.ActingSide) + " · " + data.ActingName }</span>
+			if data.HasStagedChoice {
+				<button
+					type="button"
+					class="sheet-reset-btn"
+					hx-post={ "/matches/" + data.MatchID + "/turn/cancel" }
+					hx-target="#app"
+					hx-swap="outerSync"
+				>Repick P1</button>
 			}
 		</div>
-	</div>
+	}
+	if data.Controller == save.ControllerAgentVsAgent {
+		<div class="agent-sheet-panel">
+			<p class="agent-sheet-note">Both sides are controlled by agents.</p>
+			if !data.Ended {
+				<button
+					type="button"
+					class="commit-btn"
+					hx-post={ "/matches/" + data.MatchID + "/turn" }
+					hx-swap="none"
+				>Next turn</button>
+			}
+		</div>
+	} else {
+		<div class="action-list-wrap fade-top">
+			<div class="sheet-scroll action-list-scroll">
+				for _, a := range data.Actions {
+					if a.Target.NeedsChoice() {
+						<button
+							type="button"
+							class="action-item"
+							disabled?={ !a.Usable || data.Ended }
+							hx-get={ "/matches/" + data.MatchID + "/actions/" + a.ID }
+							hx-target="#action-sheet-body"
+							hx-swap="innerHTML"
+						>
+							<div class="action-item-top">
+								<span class="action-name">{ a.ID }</span>
+								<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
+							</div>
+							if a.Desc != "" {
+								<span class="action-desc">{ a.Desc }</span>
+							}
+						</button>
+					} else {
+						<button
+							type="button"
+							class="action-item"
+							disabled?={ !a.Usable || data.Ended }
+							hx-post={ "/matches/" + data.MatchID + "/turn" }
+							hx-vals={ fmt.Sprintf(`{"action":%q}`, a.ID) }
+							hx-target="#action-sheet-body"
+							hx-swap="innerHTML"
+						>
+							<div class="action-item-top">
+								<span class="action-name">{ a.ID }</span>
+								<span class={ "action-badge", a.BadgeClass }>{ a.Badge }</span>
+							</div>
+							if a.Desc != "" {
+								<span class="action-desc">{ a.Desc }</span>
+							}
+						</button>
+					}
+				}
+			</div>
+		</div>
+	}
 }
 
 templ TargetPicker(data TargetPickerData) {

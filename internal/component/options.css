@@ -1,0 +1,416 @@
+/* Modal root & centered M3 dialog */
+.modal-root:empty {
+  display: none;
+}
+
+.modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgba(5, 5, 5, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  animation: modal-fade-in 160ms var(--ease-emphasized);
+}
+
+@keyframes modal-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 392px;
+  max-height: calc(100% - 1.5rem);
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-xl);
+  background: var(--surface-low);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.68), 0 4px 16px rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+  animation: modal-scale-in 200ms var(--ease-sheet);
+}
+
+@keyframes modal-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.modal-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 1.05rem 1.05rem 0.65rem 1.25rem;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: 1.06rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--on-surface);
+}
+
+.modal-close {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--outline);
+  transition: background 140ms var(--ease-emphasized), color 140ms var(--ease-emphasized);
+}
+
+.modal-close:hover {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.modal-close:active {
+  background: var(--surface-high);
+}
+
+.modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 0.35rem 1.1rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.option-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+}
+
+.option-section-label {
+  padding-left: 0.2rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--outline);
+}
+
+/* Connected vertical radio group for controller setup */
+.controller-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--group-gap);
+}
+
+.controller-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0.72rem;
+  padding: 0.72rem 0.9rem;
+  border-radius: var(--group-inner-r);
+  background: var(--surface);
+  color: var(--on-surface-variant);
+  cursor: pointer;
+  transition: background 140ms var(--ease-emphasized), color 140ms var(--ease-emphasized);
+}
+
+.controller-option:first-of-type {
+  border-top-left-radius: var(--radius-md);
+  border-top-right-radius: var(--radius-md);
+}
+
+.controller-option:last-of-type {
+  border-bottom-left-radius: var(--radius-md);
+  border-bottom-right-radius: var(--radius-md);
+}
+
+.controller-option input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.controller-option:hover:not(:has(input:disabled)) {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.controller-option:has(input:checked) {
+  background: var(--surface-highest);
+  color: var(--on-surface);
+}
+
+.controller-option:has(input:disabled) {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.controller-option-icons {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.14rem;
+  color: var(--outline);
+}
+
+.controller-option:has(input:checked) .controller-option-icons {
+  color: var(--on-surface);
+}
+
+.controller-option-icons .icon {
+  font-size: 18px;
+}
+
+.controller-vs {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  opacity: 0.6;
+}
+
+.controller-option-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.06rem;
+}
+
+.controller-option-title {
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.25;
+}
+
+.controller-option-sub {
+  font-size: 0.73rem;
+  color: var(--outline);
+  line-height: 1.25;
+}
+
+.controller-option:has(input:checked) .controller-option-sub {
+  color: var(--on-surface-variant);
+}
+
+.controller-option-check {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  color: var(--on-surface);
+  transition: opacity 140ms var(--ease-emphasized);
+}
+
+.controller-option-check .icon {
+  font-size: 19px;
+}
+
+.controller-option:has(input:checked) .controller-option-check {
+  opacity: 1;
+}
+
+/* Recessed agent / narrator option cards */
+.option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.82rem 0.95rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.option-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  cursor: pointer;
+}
+
+.option-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.08rem;
+  min-width: 0;
+}
+
+.option-toggle-title {
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--on-surface);
+  line-height: 1.25;
+}
+
+.option-toggle-sub {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--outline);
+  line-height: 1.25;
+}
+
+.option-sub-on {
+  display: none;
+}
+
+.option-card:has(input[type="checkbox"]:checked) .option-sub-on {
+  display: block;
+}
+
+.option-card:has(input[type="checkbox"]:checked) .option-sub-off {
+  display: none;
+}
+
+/* M3 Switch */
+.m3-switch {
+  position: relative;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.m3-switch input[type="checkbox"] {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.m3-switch-track {
+  width: 46px;
+  height: 26px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-high);
+  border: 1.5px solid var(--outline-variant);
+  display: flex;
+  align-items: center;
+  transition: background 160ms var(--ease-emphasized), border-color 160ms var(--ease-emphasized);
+}
+
+.m3-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--outline);
+  transform: translateX(1px);
+  transition:
+    transform 180ms var(--ease-sheet),
+    background 160ms var(--ease-emphasized),
+    width 160ms var(--ease-emphasized),
+    height 160ms var(--ease-emphasized);
+}
+
+.m3-switch input[type="checkbox"]:checked + .m3-switch-track {
+  background: var(--on-surface);
+  border-color: var(--on-surface);
+}
+
+.m3-switch input[type="checkbox"]:checked + .m3-switch-track .m3-switch-thumb {
+  width: 18px;
+  height: 18px;
+  background: var(--surface);
+  transform: translateX(20px);
+}
+
+/* Model select dropdown */
+.option-select-wrap {
+  position: relative;
+  transition: opacity 160ms var(--ease-emphasized);
+}
+
+.option-card:not(:has(input[type="checkbox"]:checked)) .option-select-wrap {
+  opacity: 0.45;
+}
+
+.option-select-wrap::after {
+  content: "expand_more";
+  font-family: "Material Symbols Outlined";
+  font-size: 19px;
+  line-height: 1;
+  color: var(--outline);
+  position: absolute;
+  right: 0.72rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-feature-settings: "liga";
+}
+
+.option-select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  padding: 0.62rem 2.2rem 0.62rem 0.8rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-low);
+  color: var(--on-surface);
+  font-family: var(--font-mono);
+  font-size: 0.79rem;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: background 140ms var(--ease-emphasized);
+}
+
+.option-select:hover {
+  background: var(--surface-container);
+}
+
+.option-select:focus {
+  outline: none;
+  background: var(--surface-high);
+}
+
+.option-select option {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.modal-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.5rem 1.1rem 1.05rem;
+}
+
+.modal-footer-actions {
+  --group-outer-r: 20px;
+}
+
+.modal-footer-actions .back-btn {
+  padding: 0.62rem 1.1rem 0.62rem 1.25rem;
+  background: var(--surface);
+  color: var(--on-surface-variant);
+}
+
+.modal-footer-actions .back-btn:hover {
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+
+.modal-footer-actions .commit-btn {
+  padding: 0.62rem 1.4rem 0.62rem 1.2rem;
+  background: var(--on-surface);
+  color: var(--surface);
+}

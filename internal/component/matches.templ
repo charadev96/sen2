@@ -1,6 +1,10 @@
 package component
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/charadev96/sen2/internal/save"
+)
 
 templ MatchListPage(data MatchListData) {
 	@Layout("sen2") {
@@ -42,6 +46,10 @@ templ MatchListPage(data MatchListData) {
 							</div>
 							<div class="match-card-meta">
 								<span>{ fmt.Sprintf("T%d", m.Turn) }</span>
+								if ctrl := FormatControllerShort(m.Controller); ctrl != "" {
+									<span>·</span>
+									<span>{ ctrl }</span>
+								}
 								if d := FormatMatchDate(m.Date); d != "" {
 									<span>·</span>
 									<span>{ d }</span>
@@ -111,11 +119,55 @@ templ NewMatchPage(data NewMatchData) {
 				<form id="new-match-form" class="new-match-form" method="post" action="/matches">
 					<input id="new-match-player" type="hidden" name="player" value=""/>
 					<input id="new-match-foe" type="hidden" name="foe" value=""/>
+					<input id="new-match-controller" type="hidden" name="controller" value={ string(save.ParseController(string(data.Controller))) }/>
 					<div class="new-match-wrap fade-bottom">
 						<div class="screen-scroll new-match-scroll">
 							if data.Error != "" {
 								<div class="sheet-error">{ data.Error }</div>
 							}
+							<div class="controller-group m3-group" role="group" aria-label="Controller setup">
+								<button
+									type="button"
+									class={ "controller-seg", templ.KV("is-active", save.ParseController(string(data.Controller)) == save.ControllerHumanVsAgent) }
+									data-controller={ string(save.ControllerHumanVsAgent) }
+									disabled?={ !data.ActorEnabled }
+									onclick={ setMatchController(string(save.ControllerHumanVsAgent)) }
+								>
+									<span class="controller-seg-icons" aria-hidden="true">
+										@iconPerson()
+										<span class="controller-seg-vs">/</span>
+										@iconBot()
+									</span>
+									<span class="controller-seg-label">Human vs Agent</span>
+								</button>
+								<button
+									type="button"
+									class={ "controller-seg", templ.KV("is-active", save.ParseController(string(data.Controller)) == save.ControllerHumanVsHuman) }
+									data-controller={ string(save.ControllerHumanVsHuman) }
+									onclick={ setMatchController(string(save.ControllerHumanVsHuman)) }
+								>
+									<span class="controller-seg-icons" aria-hidden="true">
+										@iconPerson()
+										<span class="controller-seg-vs">/</span>
+										@iconPerson()
+									</span>
+									<span class="controller-seg-label">Human vs Human</span>
+								</button>
+								<button
+									type="button"
+									class={ "controller-seg", templ.KV("is-active", save.ParseController(string(data.Controller)) == save.ControllerAgentVsAgent) }
+									data-controller={ string(save.ControllerAgentVsAgent) }
+									disabled?={ !data.ActorEnabled }
+									onclick={ setMatchController(string(save.ControllerAgentVsAgent)) }
+								>
+									<span class="controller-seg-icons" aria-hidden="true">
+										@iconBot()
+										<span class="controller-seg-vs">/</span>
+										@iconBot()
+									</span>
+									<span class="controller-seg-label">Agent vs Agent</span>
+								</button>
+							</div>
 							<div class="opponent-grid">
 								for _, o := range data.Opponents {
 									<button
@@ -148,7 +200,7 @@ templ NewMatchPage(data NewMatchData) {
 								onclick={ setMatchSlot("player") }
 							>
 								<span class="side-slot-dot" aria-hidden="true"></span>
-								<span>You</span>
+								<span class="side-slot-label">You</span>
 							</button>
 							<button
 								type="button"
@@ -157,7 +209,7 @@ templ NewMatchPage(data NewMatchData) {
 								onclick={ setMatchSlot("foe") }
 							>
 								<span class="side-slot-dot" aria-hidden="true"></span>
-								<span>Foe</span>
+								<span class="side-slot-label">Foe</span>
 							</button>
 						</div>
 						<button id="start-match-btn" type="submit" class="start-match-fab" disabled>

@@ -1,6 +1,10 @@
 package component
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/charadev96/sen2/internal/save"
+)
 
 templ Page(data PageData) {
 	@Layout("sen2") {
@@ -9,7 +13,7 @@ templ Page(data PageData) {
 }
 
 templ AppShell(data PageData) {
-	<main id="app" class="app">
+	<main id="app" class="app" data-acting-side={ actingTabKey(data.ActingSide) }>
 		<header class="topbar">
 			<div class="topbar-title">
 				<a class="topbar-back" href="/" aria-label="Back to matches">
@@ -39,11 +43,20 @@ templ AppShell(data PageData) {
 				}
 			</div>
 			if data.Opening == "" && len(data.Turns) == 0 && data.Pending == nil {
-				<p class="empty-state">Opening stance. Pull up or tap <strong>Actions</strong> to begin.</p>
+				if data.Controller == save.ControllerAgentVsAgent {
+					<p class="empty-state">Opening stance. Tap <strong>Next turn</strong> to begin.</p>
+				} else if data.Controller == save.ControllerHumanVsHuman && data.HasStagedChoice {
+					<p class="empty-state">P1 move locked in. Tap <strong>P2 · Actions</strong> to continue.</p>
+				} else {
+					<p class="empty-state">Opening stance. Pull up or tap <strong>Actions</strong> to begin.</p>
+				}
 			}
 			@PendingCard(data.MatchID, data.Pending)
 		</section>
-		@actTriggerButton(data.Outcome != "ongoing", data.Pending != nil)
+		if data.Outcome == "ongoing" && data.Pending == nil {
+			@settingsTriggerButton(data.MatchID)
+		}
+		@actTriggerButton(data)
 		<div class="command-layer" aria-label="Command panel">
 			@MetersDrawer(data.Foe, data.Player)
 			<section id="action-sheet" class="action-sheet">
@@ -58,31 +71,70 @@ templ AppShell(data PageData) {
 					<span id="sheet-pull-label" class="sheet-pull-label" aria-hidden="true">Pull down</span>
 				</button>
 				<div id="action-sheet-body" class="action-sheet-body">
-					@ActionList(data.MatchID, data.Actions, data.Outcome != "ongoing" || data.Pending != nil)
+					@ActionList(data.ActionList)
 				</div>
 			</section>
 		</div>
+		<div id="modal-root" class="modal-root"></div>
 	</main>
 }
 
-templ actTriggerButton(ended, hasPending bool) {
+templ settingsTriggerButton(matchID string) {
 	<button
-		id="act-trigger"
+		id="settings-trigger"
 		type="button"
-		class="act-trigger"
-		onclick={ openCommand() }
-		disabled?={ ended || hasPending }
+		class="settings-trigger"
+		aria-label="Match options"
+		title="Options"
+		hx-get={ "/matches/" + matchID + "/options" }
+		hx-target="#modal-root"
+		hx-swap="innerHTML"
 	>
-		<span id="act-trigger-label" class="act-trigger-label">
-			if hasPending {
-				Resolve Error
-			} else if ended {
-				Match Ended
-			} else {
-				Actions
-			}
-		</span>
+		@iconSettings()
 	</button>
+}
+
+templ actTriggerButton(data PageData) {
+	if data.Pending != nil {
+		<button id="act-trigger" type="button" class="act-trigger" disabled>
+			<span id="act-trigger-label" class="act-trigger-label">Resolve Error</span>
+		</button>
+	} else if data.Outcome != "ongoing" {
+		<button id="act-trigger" type="button" class="act-trigger" disabled>
+			<span id="act-trigger-label" class="act-trigger-label">Match Ended</span>
+		</button>
+	} else if data.Controller == save.ControllerAgentVsAgent {
+		<button
+			id="act-trigger"
+			type="button"
+			class="act-trigger"
+			data-label="Next turn"
+			hx-post={ "/matches/" + data.MatchID + "/turn" }
+			hx-swap="none"
+		>
+			<span id="act-trigger-label" class="act-trigger-label">Next turn</span>
+		</button>
+	} else if data.Controller == save.ControllerHumanVsHuman {
+		<button
+			id="act-trigger"
+			type="button"
+			class="act-trigger"
+			data-label={ sideSlotLabel(data.ActingSide) + " · Actions" }
+			onclick={ openCommand() }
+		>
+			<span id="act-trigger-label" class="act-trigger-label">{ sideSlotLabel(data.ActingSide) + " · Actions" }</span>
+		</button>
+	} else {
+		<button
+			id="act-trigger"
+			type="button"
+			class="act-trigger"
+			data-label="Actions"
+			onclick={ openCommand() }
+		>
+			<span id="act-trigger-label" class="act-trigger-label">Actions</span>
+		</button>
+	}
 }
 
 templ TurnResult(data PageData) {

@@ -21,6 +21,90 @@ import (
 	"github.com/charadev96/sen2/internal/state"
 )
 
+// ControllerMode determines how Player and Foe actions are selected.
+type ControllerMode string
+
+const (
+	ControllerHumanVsAgent ControllerMode = "human_vs_agent"
+	ControllerHumanVsHuman ControllerMode = "human_vs_human"
+	ControllerAgentVsAgent ControllerMode = "agent_vs_agent"
+)
+
+// ParseController normalizes a raw controller string, defaulting to Human vs Agent.
+func ParseController(raw string) ControllerMode {
+	switch ControllerMode(strings.TrimSpace(raw)) {
+	case ControllerHumanVsHuman:
+		return ControllerHumanVsHuman
+	case ControllerAgentVsAgent:
+		return ControllerAgentVsAgent
+	default:
+		return ControllerHumanVsAgent
+	}
+}
+
+// AgentOptions holds save-local overrides for an LLM agent (actor or narrator).
+// A nil Enabled pointer or empty Model inherits the global config setting.
+type AgentOptions struct {
+	Enabled *bool  `yaml:"enabled,omitempty"`
+	Model   string `yaml:"model,omitempty"`
+}
+
+// Options holds save-local match settings that override global defaults.
+type Options struct {
+	Controller ControllerMode `yaml:"controller,omitempty"`
+	Actor      *AgentOptions  `yaml:"actor,omitempty"`
+	Narrator   *AgentOptions  `yaml:"narrator,omitempty"`
+}
+
+// EffectiveController returns the match controller mode, defaulting to Human vs Agent.
+func (o Options) EffectiveController() ControllerMode {
+	return ParseController(string(o.Controller))
+}
+
+// Normalize returns a trimmed copy of o suitable for YAML persistence, or nil
+// when all fields match defaults.
+func (o Options) Normalize() *Options {
+	var actor *AgentOptions
+	if o.Actor != nil {
+		m := strings.TrimSpace(o.Actor.Model)
+		if o.Actor.Enabled != nil || m != "" {
+			var en *bool
+			if o.Actor.Enabled != nil {
+				v := *o.Actor.Enabled
+				en = &v
+			}
+			actor = &AgentOptions{
+				Enabled: en,
+				Model:   m,
+			}
+		}
+	}
+	var narrator *AgentOptions
+	if o.Narrator != nil {
+		m := strings.TrimSpace(o.Narrator.Model)
+		if o.Narrator.Enabled != nil || m != "" {
+			var en *bool
+			if o.Narrator.Enabled != nil {
+				v := *o.Narrator.Enabled
+				en = &v
+			}
+			narrator = &AgentOptions{
+				Enabled: en,
+				Model:   m,
+			}
+		}
+	}
+	ctrl := o.EffectiveController()
+	if ctrl == ControllerHumanVsAgent && actor == nil && narrator == nil {
+		return nil
+	}
+	return &Options{
+		Controller: ctrl,
+		Actor:      actor,
+		Narrator:   narrator,
+	}
+}
+
 // FailureKind classifies a persisted agent failure awaiting user recovery.
 type FailureKind string
 
@@ -35,6 +119,7 @@ const (
 // recoverable state across refreshes or restarts until the user chooses an action.
 type PendingFailure struct {
 	Kind             FailureKind    `yaml:"kind"`
+	Side             combat.Side    `yaml:"side,omitempty"`
 	Error            string         `yaml:"error"`
 	PlayerChoice     *combat.Choice `yaml:"player_choice,omitempty"`
 	Turn             int            `yaml:"turn,omitempty"`
@@ -53,12 +138,14 @@ type Sides struct {
 type Record struct {
 	Date          time.Time          `yaml:"date"`
 	Seed          uint64             `yaml:"seed"`
+	Options       *Options           `yaml:"options,omitempty"`
 	Opening       string             `yaml:"opening,omitempty"`
 	OpeningPrompt string             `yaml:"opening_prompt,omitempty"`
 	Initial       Sides              `yaml:"initial"`
 	Current       *Sides             `yaml:"current,omitempty"`
 	States        []Sides            `yaml:"states,omitempty"`
 	Turns         []combat.TurnDelta `yaml:"turns,omitempty"`
+	StagedChoice  *combat.Choice     `yaml:"staged_choice,omitempty"`
 	Pending       *PendingFailure    `yaml:"pending,omitempty"`
 }
 
@@ -67,12 +154,14 @@ type Record struct {
 type Loaded struct {
 	ID            string
 	Date          time.Time
+	Options       Options
 	Opening       string
 	OpeningPrompt string
 	PlayerID      string
 	FoeID         string
 	Initial       Sides
 	States        []Sides
+	StagedChoice  *combat.Choice
 	Pending       *PendingFailure
 	Match         *combat.Match
 }
@@ -81,6 +170,7 @@ type Loaded struct {
 type Summary struct {
 	ID             string
 	Date           time.Time
+	Options        Options
 	PlayerID       string
 	PlayerName     string
 	PlayerPortrait string
@@ -166,6 +256,7 @@ func (s *Store) List() (ListResult, error) {
 		res.Matches = append(res.Matches, Summary{
 			ID:             lm.ID,
 			Date:           lm.Date,
+			Options:        lm.Options,
 			PlayerID:       lm.PlayerID,
 			PlayerName:     lm.Match.Player.Name(),
 			PlayerPortrait: lm.Match.Portrait(combat.SidePlayer),
@@ -196,8 +287,9 @@ func (s *Store) List() (ListResult, error) {
 	return res, nil
 }
 
-// Create starts a new match between playerID and foeID and writes it to disk.
-func (s *Store) Create(playerID, foeID string) (*Loaded, error) {
+// Create starts a new match between playerID and foeID with the given save-local
+// options and writes it to disk.
+func (s *Store) Create(playerID, foeID string, opts Options) (*Loaded, error) {
 	player, err := s.reg.Create(playerID)
 	if err != nil {
 		return nil, fmt.Errorf("create match player: %w", err)
@@ -220,9 +312,11 @@ func (s *Store) Create(playerID, foeID string) (*Loaded, error) {
 	id := newMatchID(now)
 	seed := randomSeed()
 
+	opts.Controller = opts.EffectiveController()
 	lm := &Loaded{
 		ID:       id,
 		Date:     now,
+		Options:  opts,
 		PlayerID: playerID,
 		FoeID:    foeID,
 		Initial: Sides{
@@ -285,15 +379,23 @@ func (s *Store) Load(id string) (*Loaded, error) {
 	m := combat.NewMatch(player, foe, rec.Seed)
 	m.Restore(player, foe, len(rec.Turns), rec.Turns)
 
+	var opts Options
+	if rec.Options != nil {
+		opts = *rec.Options
+	}
+	opts.Controller = opts.EffectiveController()
+
 	return &Loaded{
 		ID:            id,
 		Date:          rec.Date,
+		Options:       opts,
 		Opening:       rec.Opening,
 		OpeningPrompt: rec.OpeningPrompt,
 		PlayerID:      playerID,
 		FoeID:         foeID,
 		Initial:       rec.Initial,
 		States:        rec.States,
+		StagedChoice:  rec.StagedChoice,
 		Pending:       rec.Pending,
 		Match:         m,
 	}, nil
@@ -356,6 +458,7 @@ func (s *Store) RevertToTurn(lm *Loaded, turn int) error {
 
 	lm.PlayerID = playerID
 	lm.FoeID = foeID
+	lm.StagedChoice = nil
 	lm.Pending = nil
 	lm.Match.Restore(player, foe, turn, history)
 
@@ -386,6 +489,7 @@ func (s *Store) Save(lm *Loaded) error {
 	rec := Record{
 		Date:          lm.Date,
 		Seed:          lm.Match.Seed,
+		Options:       lm.Options.Normalize(),
 		Opening:       lm.Opening,
 		OpeningPrompt: lm.OpeningPrompt,
 		Initial:       lm.Initial,
@@ -393,9 +497,10 @@ func (s *Store) Save(lm *Loaded) error {
 			Player: yaml.RawMessage(pCur),
 			Foe:    yaml.RawMessage(fCur),
 		},
-		States:  lm.States,
-		Turns:   lm.Match.History,
-		Pending: lm.Pending,
+		States:       lm.States,
+		Turns:        lm.Match.History,
+		StagedChoice: lm.StagedChoice,
+		Pending:      lm.Pending,
 	}
 
 	out, err := yaml.Marshal(rec)

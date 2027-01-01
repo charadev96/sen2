@@ -1,0 +1,166 @@
+package component
+
+import "github.com/charadev96/sen2/internal/save"
+
+templ OptionsModal(data OptionsModalData) {
+	<div
+		id="options-modal"
+		class="modal-backdrop"
+		role="dialog"
+		aria-modal="true"
+		aria-labelledby="options-modal-title"
+		onclick={ closeModalOnBackdrop() }
+	>
+		<form
+			id="options-form"
+			class="modal-card"
+			hx-boost="false"
+			hx-post={ "/matches/" + data.MatchID + "/options" }
+			hx-target="#app"
+			hx-swap="outerSync"
+		>
+			<div class="modal-header">
+				<h2 id="options-modal-title" class="modal-title">Options</h2>
+				<button
+					type="button"
+					class="modal-close"
+					aria-label="Close options"
+					onclick={ closeModal() }
+				>
+					@iconClose()
+				</button>
+			</div>
+			<div class="modal-body">
+				<div class="option-section">
+					<span class="option-section-label">Controller</span>
+					<div class="controller-list" role="radiogroup" aria-label="Controller setup">
+						<label class="controller-option">
+							<input
+								type="radio"
+								name="controller"
+								value={ string(save.ControllerHumanVsAgent) }
+								data-needs-agent="1"
+								checked?={ data.Controller == save.ControllerHumanVsAgent }
+								disabled?={ !data.ActorEnabled }
+							/>
+							<span class="controller-option-icons" aria-hidden="true">
+								@iconPerson()
+								<span class="controller-vs">/</span>
+								@iconBot()
+							</span>
+							<span class="controller-option-text">
+								<span class="controller-option-title">Human vs Agent</span>
+							</span>
+							<span class="controller-option-check" aria-hidden="true">@iconCheck()</span>
+						</label>
+						<label class="controller-option">
+							<input
+								type="radio"
+								name="controller"
+								value={ string(save.ControllerHumanVsHuman) }
+								checked?={ data.Controller == save.ControllerHumanVsHuman }
+							/>
+							<span class="controller-option-icons" aria-hidden="true">
+								@iconPerson()
+								<span class="controller-vs">/</span>
+								@iconPerson()
+							</span>
+							<span class="controller-option-text">
+								<span class="controller-option-title">Human vs Human</span>
+								<span class="controller-option-sub">Same device</span>
+							</span>
+							<span class="controller-option-check" aria-hidden="true">@iconCheck()</span>
+						</label>
+						<label class="controller-option">
+							<input
+								type="radio"
+								name="controller"
+								value={ string(save.ControllerAgentVsAgent) }
+								data-needs-agent="1"
+								checked?={ data.Controller == save.ControllerAgentVsAgent }
+								disabled?={ !data.ActorEnabled }
+							/>
+							<span class="controller-option-icons" aria-hidden="true">
+								@iconBot()
+								<span class="controller-vs">/</span>
+								@iconBot()
+							</span>
+							<span class="controller-option-text">
+								<span class="controller-option-title">Agent vs Agent</span>
+							</span>
+							<span class="controller-option-check" aria-hidden="true">@iconCheck()</span>
+						</label>
+					</div>
+				</div>
+				<div class="option-card">
+					<label class="option-toggle-row">
+						<span class="option-toggle-text">
+							<span class="option-toggle-title">Agent</span>
+							<span class="option-toggle-sub option-sub-on">LLM actor</span>
+							<span class="option-toggle-sub option-sub-off">Disabled</span>
+						</span>
+						<span class="m3-switch">
+							<input
+								id="option-actor-enabled"
+								type="checkbox"
+								name="actor_enabled"
+								value="1"
+								checked?={ data.ActorEnabled }
+								onchange={ syncOptionsForm() }
+							/>
+							<span class="m3-switch-track" aria-hidden="true">
+								<span class="m3-switch-thumb"></span>
+							</span>
+						</span>
+					</label>
+					<div class="option-select-wrap">
+						<select name="actor_model" class="option-select" aria-label="Agent model">
+							<option value="" selected?={ data.ActorModel == "" }>{ defaultModelLabel(data.ActorDefaultModel) }</option>
+							for _, m := range data.Models {
+								<option value={ m.ID } selected?={ data.ActorModel == m.ID }>{ m.Label }</option>
+							}
+						</select>
+					</div>
+				</div>
+				<div class="option-card">
+					<label class="option-toggle-row">
+						<span class="option-toggle-text">
+							<span class="option-toggle-title">Narrator</span>
+							<span class="option-toggle-sub option-sub-on">Turn narration</span>
+							<span class="option-toggle-sub option-sub-off">Disabled</span>
+						</span>
+						<span class="m3-switch">
+							<input
+								type="checkbox"
+								name="narrator_enabled"
+								value="1"
+								checked?={ data.NarratorEnabled }
+							/>
+							<span class="m3-switch-track" aria-hidden="true">
+								<span class="m3-switch-thumb"></span>
+							</span>
+						</span>
+					</label>
+					<div class="option-select-wrap">
+						<select name="narrator_model" class="option-select" aria-label="Narrator model">
+							<option value="" selected?={ data.NarratorModel == "" }>{ defaultModelLabel(data.NarratorDefaultModel) }</option>
+							for _, m := range data.Models {
+								<option value={ m.ID } selected?={ data.NarratorModel == m.ID }>{ m.Label }</option>
+							}
+						</select>
+					</div>
+				</div>
+			</div>
+			<div class="modal-footer">
+				<div class="modal-footer-actions m3-group">
+					<button
+						type="button"
+						class="back-btn"
+						onclick={ closeModal() }
+					>Cancel</button>
+					<button type="submit" class="commit-btn">Save</button>
+				</div>
+			</div>
+		</form>
+	</div>
+}

@@ -75,6 +75,58 @@ func setMatchSlot(slot string) templ.ComponentScript {
 	}
 }
 
+func setMatchController(mode string) templ.ComponentScript {
+	return templ.ComponentScript{
+		Name: `__templ_setMatchController_0a1c`,
+		Function: `function __templ_setMatchController_0a1c(mode){if (window.sen2UI) window.sen2UI.setMatchController(mode);
+}`,
+		Call:       templ.SafeScript(`__templ_setMatchController_0a1c`, mode),
+		CallInline: templ.SafeScriptInline(`__templ_setMatchController_0a1c`, mode),
+	}
+}
+
+func syncOptionsForm() templ.ComponentScript {
+	return templ.ComponentScript{
+		Name: `__templ_syncOptionsForm_333e`,
+		Function: `function __templ_syncOptionsForm_333e(){if (window.sen2UI) window.sen2UI.syncOptionsForm();
+}`,
+		Call:       templ.SafeScript(`__templ_syncOptionsForm_333e`),
+		CallInline: templ.SafeScriptInline(`__templ_syncOptionsForm_333e`),
+	}
+}
+
+func closeModal() templ.ComponentScript {
+	return templ.ComponentScript{
+		Name: `__templ_closeModal_5dee`,
+		Function: `function __templ_closeModal_5dee(){if (window.sen2UI) {
+		window.sen2UI.closeModal();
+	} else {
+		const root = document.getElementById("modal-root");
+		if (root) root.innerHTML = "";
+	}
+}`,
+		Call:       templ.SafeScript(`__templ_closeModal_5dee`),
+		CallInline: templ.SafeScriptInline(`__templ_closeModal_5dee`),
+	}
+}
+
+func closeModalOnBackdrop() templ.ComponentScript {
+	return templ.ComponentScript{
+		Name: `__templ_closeModalOnBackdrop_0c1a`,
+		Function: `function __templ_closeModalOnBackdrop_0c1a(){if (event.target === event.currentTarget) {
+		if (window.sen2UI) {
+			window.sen2UI.closeModal();
+		} else {
+			const root = document.getElementById("modal-root");
+			if (root) root.innerHTML = "";
+		}
+	}
+}`,
+		Call:       templ.SafeScript(`__templ_closeModalOnBackdrop_0c1a`),
+		CallInline: templ.SafeScriptInline(`__templ_closeModalOnBackdrop_0c1a`),
+	}
+}
+
 func copyNarration() templ.ComponentScript {
 	return templ.ComponentScript{
 		Name: `__templ_copyNarration_4314`,
@@ -111,8 +163,8 @@ func copyNarration() templ.ComponentScript {
 
 func bootSen2UI() templ.ComponentScript {
 	return templ.ComponentScript{
-		Name: `__templ_bootSen2UI_9809`,
-		Function: `function __templ_bootSen2UI_9809(){if (window.__sen2UIBooted) return;
+		Name: `__templ_bootSen2UI_8181`,
+		Function: `function __templ_bootSen2UI_8181(){if (window.__sen2UIBooted) return;
 	window.__sen2UIBooted = true;
 
 	let activeSide = "you";
@@ -124,10 +176,21 @@ func bootSen2UI() templ.ComponentScript {
 		return document.getElementById("app");
 	}
 
+	function closeModal() {
+		const root = document.getElementById("modal-root");
+		if (root) root.innerHTML = "";
+	}
+
 	function setCommand(open) {
 		const app = getApp();
 		if (!app) return;
-		if (open) syncMetersHeight();
+		if (open) {
+			const desired = app.dataset.actingSide;
+			if (desired === "foe" || desired === "you") {
+				focusSide(desired, false);
+			}
+			syncMetersHeight();
+		}
 		app.classList.toggle("is-command", open);
 	}
 
@@ -255,20 +318,39 @@ func bootSen2UI() templ.ComponentScript {
 		if (!form) return;
 		const playerInput = document.getElementById("new-match-player");
 		const foeInput = document.getElementById("new-match-foe");
+		const ctrlInput = document.getElementById("new-match-controller");
 		const playerID = playerInput ? playerInput.value : "";
 		const foeID = foeInput ? foeInput.value : "";
+		const ctrl = ctrlInput ? ctrlInput.value : "human_vs_agent";
+
+		const labels =
+			ctrl === "human_vs_human"
+				? { player: "P1", foe: "P2" }
+				: ctrl === "agent_vs_agent"
+					? { player: "A1", foe: "A2" }
+					: { player: "You", foe: "Foe" };
+
+		form.querySelectorAll(".controller-seg").forEach((btn) => {
+			btn.classList.toggle("is-active", btn.dataset.controller === ctrl);
+		});
 
 		form.querySelectorAll(".side-slot").forEach((btn) => {
 			const slot = btn.dataset.slot;
 			const filled = slot === "player" ? Boolean(playerID) : Boolean(foeID);
 			btn.classList.toggle("is-active", slot === activeMatchSlot);
 			btn.classList.toggle("is-filled", filled);
+			const lbl = btn.querySelector(".side-slot-label");
+			if (lbl) lbl.textContent = slot === "player" ? labels.player : labels.foe;
 		});
 
 		form.querySelectorAll(".opponent-card").forEach((card) => {
 			const id = card.dataset.oppId;
 			card.classList.toggle("is-player", Boolean(playerID) && id === playerID);
 			card.classList.toggle("is-foe", Boolean(foeID) && id === foeID);
+			const bYou = card.querySelector(".opp-badge-you");
+			const bFoe = card.querySelector(".opp-badge-foe");
+			if (bYou) bYou.textContent = labels.player;
+			if (bFoe) bFoe.textContent = labels.foe;
 		});
 
 		const btn = document.getElementById("start-match-btn");
@@ -278,6 +360,35 @@ func bootSen2UI() templ.ComponentScript {
 	function setMatchSlot(slot) {
 		if (slot !== "player" && slot !== "foe") return;
 		activeMatchSlot = slot;
+		syncNewMatchForm();
+	}
+
+	function syncOptionsForm() {
+		const form = document.getElementById("options-form");
+		if (!form) return;
+		const actorToggle = document.getElementById("option-actor-enabled");
+		const actorEnabled = !actorToggle || actorToggle.checked;
+
+		form.querySelectorAll('input[name="controller"][data-needs-agent="1"]').forEach((inp) => {
+			inp.disabled = !actorEnabled;
+			if (!actorEnabled && inp.checked) {
+				inp.checked = false;
+			}
+		});
+
+		if (!actorEnabled) {
+			const hvh = form.querySelector('input[name="controller"][value="human_vs_human"]');
+			if (hvh) hvh.checked = true;
+		}
+	}
+
+	function setMatchController(mode) {
+		const ctrlInput = document.getElementById("new-match-controller");
+		if (!ctrlInput) return;
+		if (mode !== "human_vs_agent" && mode !== "human_vs_human" && mode !== "agent_vs_agent") return;
+		const btn = document.querySelector('.controller-seg[data-controller="' + mode + '"]');
+		if (btn && btn.disabled) return;
+		ctrlInput.value = mode;
 		syncNewMatchForm();
 	}
 
@@ -350,7 +461,7 @@ func bootSen2UI() templ.ComponentScript {
 				} else if (px > 8) {
 					label.textContent = "Pull up";
 				} else {
-					label.textContent = "Actions";
+					label.textContent = btn.dataset.label || "Actions";
 				}
 			}
 
@@ -626,6 +737,8 @@ func bootSen2UI() templ.ComponentScript {
 		const freshTargetForm = Boolean(targetForm && !targetForm.dataset.bound);
 		const newMatchForm = document.getElementById("new-match-form");
 		const freshNewMatchForm = Boolean(newMatchForm && !newMatchForm.dataset.bound);
+		const optionsForm = document.getElementById("options-form");
+		const freshOptionsForm = Boolean(optionsForm && !optionsForm.dataset.bound);
 
 		bindMeterTrack();
 		bindFeedPullUp();
@@ -639,6 +752,10 @@ func bootSen2UI() templ.ComponentScript {
 			newMatchForm.dataset.bound = "1";
 			activeMatchSlot = "player";
 			syncNewMatchForm();
+		}
+		if (freshOptionsForm) {
+			optionsForm.dataset.bound = "1";
+			syncOptionsForm();
 		}
 		if (freshTrack) {
 			clearScrollLock();
@@ -659,14 +776,17 @@ func bootSen2UI() templ.ComponentScript {
 			setCommand(true);
 		},
 		closeCommand: () => setCommand(false),
+		closeModal,
 		focusSide: (side, smooth) => {
 			ensureBound();
 			focusSide(side, smooth);
 		},
 		syncTargetForm,
 		syncNewMatchForm,
+		syncOptionsForm,
 		pickOpponent,
 		setMatchSlot,
+		setMatchController,
 	};
 
 	document.body.addEventListener("sen2:focus-side", (e) => {
@@ -678,8 +798,6 @@ func bootSen2UI() templ.ComponentScript {
 	});
 
 	document.body.addEventListener("sen2:turn-committed", () => {
-		const empty = document.querySelector("#feed > .empty-state");
-		if (empty) empty.remove();
 		ensureBound();
 		setCommand(false);
 		requestAnimationFrame(() => scrollFeedToBottom(true));
@@ -708,13 +826,20 @@ func bootSen2UI() templ.ComponentScript {
 	window.addEventListener("resize", syncMetersHeight, { passive: true });
 
 	document.addEventListener("keydown", (e) => {
-		if (e.key === "Escape") setCommand(false);
+		if (e.key === "Escape") {
+			const modal = document.getElementById("options-modal");
+			if (modal) {
+				closeModal();
+			} else {
+				setCommand(false);
+			}
+		}
 	});
 
 	ensureBound();
 }`,
-		Call:       templ.SafeScript(`__templ_bootSen2UI_9809`),
-		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_9809`),
+		Call:       templ.SafeScript(`__templ_bootSen2UI_8181`),
+		CallInline: templ.SafeScriptInline(`__templ_bootSen2UI_8181`),
 	}
 }
 

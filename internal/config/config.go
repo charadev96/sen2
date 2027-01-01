@@ -40,8 +40,11 @@ type PostPrompt struct {
 	Assistant string `yaml:"assistant,omitempty"`
 }
 
-// ActorConfig configures the foe-controlling agent (always active).
+// ActorConfig configures the optional actor agent that picks actions for
+// agent-controlled sides. When disabled, agent-controlled modes are unavailable
+// (only human vs human). Defaults to enabled if omitted from config.
 type ActorConfig struct {
+	Enabled bool         `yaml:"enabled"`
 	Model   string       `yaml:"model"`
 	Context ActorContext `yaml:"context"`
 }
@@ -80,7 +83,11 @@ func Load(path string) (Config, error) {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
 	}
 
-	var cfg Config
+	cfg := Config{
+		Actor: ActorConfig{
+			Enabled: true,
+		},
+	}
 	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := yaml.Unmarshal(raw, &cfg); err != nil {
 			return Config{}, fmt.Errorf("parse config %q: %w", path, err)
@@ -145,4 +152,41 @@ func (c Config) ResolveModel(id string) ModelConfig {
 		}
 	}
 	return ModelConfig{ID: id}
+}
+
+// AvailableModels returns all unique configured models from llm.models along
+// with any default actor/narrator models not already listed.
+func (c Config) AvailableModels() []ModelConfig {
+	seen := make(map[string]struct{}, len(c.LLM.Models)+2)
+	out := make([]ModelConfig, 0, len(c.LLM.Models)+2)
+
+	for _, m := range c.LLM.Models {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, ModelConfig{
+			ID:    id,
+			Think: strings.TrimSpace(m.Think),
+			Tier:  strings.TrimSpace(m.Tier),
+		})
+	}
+
+	for _, extra := range []string{c.Actor.Model, c.Narrator.Model} {
+		id := strings.TrimSpace(extra)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, ModelConfig{ID: id})
+	}
+
+	return out
 }

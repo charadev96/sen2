@@ -25,6 +25,13 @@ type actorDecision struct {
 	Targets []string `json:"targets,omitempty" jsonschema:"description=Chosen target IDs when target.kind is choose; empty otherwise"`
 }
 
+// Override holds optional save-local overrides for an agent's enabled state
+// and model ID. Nil Enabled or empty Model falls back to global config.
+type Override struct {
+	Enabled *bool
+	Model   string
+}
+
 // Client manages the OpenRouter-backed actor and narrator agents via goai.
 type Client struct {
 	mu     sync.RWMutex
@@ -51,6 +58,15 @@ func (c *Client) UpdateConfig(cfg config.Config) {
 	c.mu.Unlock()
 }
 
+// Config returns a snapshot of the active global configuration.
+func (c *Client) Config() config.Config {
+	if c == nil {
+		return config.Config{}
+	}
+	cfg, _ := c.snapshot()
+	return cfg
+}
+
 func (c *Client) snapshot() (config.Config, string) {
 	c.mu.RLock()
 	cfg, key := c.cfg, c.apiKey
@@ -58,39 +74,66 @@ func (c *Client) snapshot() (config.Config, string) {
 	return cfg, key
 }
 
-// NarratorEnabled reports whether turn narration is enabled in config.
-func (c *Client) NarratorEnabled() bool {
+func resolveEnabled(base bool, ov *bool) bool {
+	if ov != nil {
+		return *ov
+	}
+	return base
+}
+
+func resolveModelID(base, ov string) string {
+	if m := strings.TrimSpace(ov); m != "" {
+		return m
+	}
+	return strings.TrimSpace(base)
+}
+
+// ActorEnabled reports whether the LLM actor agent is enabled after applying ov.
+func (c *Client) ActorEnabled(ov Override) bool {
 	if c == nil {
 		return false
 	}
 	cfg, _ := c.snapshot()
-	return cfg.Narrator.Enabled
+	return resolveEnabled(cfg.Actor.Enabled, ov.Enabled)
 }
 
-// OpeningEnabled reports whether Turn 0 opening narration is enabled in config.
-func (c *Client) OpeningEnabled() bool {
+// NarratorEnabled reports whether turn narration is enabled after applying ov.
+func (c *Client) NarratorEnabled(ov Override) bool {
 	if c == nil {
 		return false
 	}
 	cfg, _ := c.snapshot()
-	return cfg.Narrator.Enabled && cfg.Narrator.Opening
+	return resolveEnabled(cfg.Narrator.Enabled, ov.Enabled)
 }
 
-// ChooseAction asks the actor model to select a legal combat.Choice for the foe.
+// OpeningEnabled reports whether Turn 0 opening narration is enabled after applying ov.
+func (c *Client) OpeningEnabled(ov Override) bool {
+	if c == nil {
+		return false
+	}
+	cfg, _ := c.snapshot()
+	return resolveEnabled(cfg.Narrator.Enabled, ov.Enabled) && cfg.Narrator.Opening
+}
+
+// ChooseAction asks the actor model to select a legal combat.Choice for side.
 // If the model returns an illegal move, it retries once with the validation error.
-func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choice, error) {
+func (c *Client) ChooseAction(ctx context.Context, m *combat.Match, side combat.Side, ov Override) (combat.Choice, error) {
 	if c == nil {
 		return combat.Choice{}, errors.New("actor agent not configured")
 	}
 	cfg, apiKey := c.snapshot()
-	modelCfg := cfg.ResolveModel(cfg.Actor.Model)
+	if !resolveEnabled(cfg.Actor.Enabled, ov.Enabled) {
+		return combat.Choice{}, errors.New("actor agent is disabled")
+	}
+
+	modelCfg := cfg.ResolveModel(resolveModelID(cfg.Actor.Model, ov.Model))
 	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
 		return combat.Choice{}, fmt.Errorf("actor config: %w", err)
 	}
 
 	sys := buildActorSystem(cfg.Actor.Context.System)
-	userPrompt := buildActorUserPrompt(m, cfg.Actor.Context.Deltas)
+	userPrompt := buildActorUserPrompt(m, side, cfg.Actor.Context.Deltas)
 	msgs := appendPostMessages([]provider.Message{goai.UserMessage(userPrompt)}, cfg.Actor.Context.Post)
 
 	callOpts := append([]goai.Option{
@@ -109,13 +152,13 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 		Action:  strings.TrimSpace(res.Object.Action),
 		Targets: cleanTargets(res.Object.Targets),
 	}
-	valErr := m.ValidateChoice(combat.SideFoe, choice)
+	valErr := m.ValidateChoice(side, choice)
 	if valErr == nil {
-		log.Infof("agent: actor (%s) chose %s in %s", modelCfg.ID, formatChoice(choice), formatDuration(time.Since(start)))
+		log.Infof("agent: actor %s (%s) chose %s in %s", side, modelCfg.ID, formatChoice(choice), formatDuration(time.Since(start)))
 		return choice, nil
 	}
 
-	log.Warnf("agent: actor (%s) invalid choice %s (%v), retrying", modelCfg.ID, formatChoice(choice), valErr)
+	log.Warnf("agent: actor %s (%s) invalid choice %s (%v), retrying", side, modelCfg.ID, formatChoice(choice), valErr)
 
 	// Single correction retry with exact validation error.
 	retryMsgs := appendPostMessages([]provider.Message{
@@ -138,24 +181,24 @@ func (c *Client) ChooseAction(ctx context.Context, m *combat.Match) (combat.Choi
 		Action:  strings.TrimSpace(retryRes.Object.Action),
 		Targets: cleanTargets(retryRes.Object.Targets),
 	}
-	if err := m.ValidateChoice(combat.SideFoe, choice); err != nil {
+	if err := m.ValidateChoice(side, choice); err != nil {
 		return combat.Choice{}, fmt.Errorf("actor invalid choice: %w", err)
 	}
-	log.Infof("agent: actor (%s) retry chose %s in %s", modelCfg.ID, formatChoice(choice), formatDuration(time.Since(start)))
+	log.Infof("agent: actor %s (%s) retry chose %s in %s", side, modelCfg.ID, formatChoice(choice), formatDuration(time.Since(start)))
 	return choice, nil
 }
 
 // NarrateOpening generates an optional Turn 0 opening scene for a new match.
 // userPrompt is an optional user-supplied scene outline, included only if non-empty.
-func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, foeID, userPrompt string) (string, error) {
+func (c *Client) NarrateOpening(ctx context.Context, m *combat.Match, playerID, foeID, userPrompt string, ov Override) (string, error) {
 	if c == nil {
 		return "", nil
 	}
 	cfg, apiKey := c.snapshot()
-	if !cfg.Narrator.Enabled {
+	if !resolveEnabled(cfg.Narrator.Enabled, ov.Enabled) {
 		return "", nil
 	}
-	modelCfg := cfg.ResolveModel(cfg.Narrator.Model)
+	modelCfg := cfg.ResolveModel(resolveModelID(cfg.Narrator.Model, ov.Model))
 	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
 		return "", fmt.Errorf("narrator config: %w", err)
@@ -192,19 +235,20 @@ func (c *Client) NarrateTurn(
 	opening, openingPrompt string,
 	turnNum int,
 	postPlayer, postFoe sen.Opponent,
+	ov Override,
 ) (string, error) {
 	if c == nil {
 		return "", nil
 	}
 	cfg, apiKey := c.snapshot()
-	if !cfg.Narrator.Enabled {
+	if !resolveEnabled(cfg.Narrator.Enabled, ov.Enabled) {
 		return "", nil
 	}
 	if turnNum < 1 || turnNum > len(m.History) {
 		return "", fmt.Errorf("invalid turn %d for narration", turnNum)
 	}
 
-	modelCfg := cfg.ResolveModel(cfg.Narrator.Model)
+	modelCfg := cfg.ResolveModel(resolveModelID(cfg.Narrator.Model, ov.Model))
 	model, opts, err := modelAndOptions(apiKey, modelCfg)
 	if err != nil {
 		return "", fmt.Errorf("narrator config: %w", err)

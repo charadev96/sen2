@@ -94,14 +94,10 @@ func Run(addr, savesDir, configPath string, lan bool) error {
 	} else {
 		log.Infof("server: opponents %v", ids)
 	}
-	if cfg.ResolveAPIKey() == "" {
+	if cfg.ResolveAPIKey() == "" && (cfg.Actor.Enabled || cfg.Narrator.Enabled) {
 		log.Warnf("server: missing OpenRouter API key (set llm.api_key or OPENROUTER_API_KEY)")
 	}
-	if cfg.Narrator.Enabled {
-		log.Infof("server: actor %q, narrator %q", cfg.Actor.Model, cfg.Narrator.Model)
-	} else {
-		log.Infof("server: actor %q, narrator disabled", cfg.Actor.Model)
-	}
+	log.Infof("server: %s", formatAgentSummary(cfg))
 	if ip == nil || ip.IsUnspecified() || ip.IsLoopback() {
 		log.Infof("server: local http://localhost:%s", port)
 	}
@@ -124,14 +120,10 @@ func Run(addr, savesDir, configPath string, lan bool) error {
 			}
 			lastCfg = next
 			agents.UpdateConfig(next)
-			if next.ResolveAPIKey() == "" {
+			if next.ResolveAPIKey() == "" && (next.Actor.Enabled || next.Narrator.Enabled) {
 				log.Warnf("server: missing OpenRouter API key (set llm.api_key or OPENROUTER_API_KEY)")
 			}
-			if next.Narrator.Enabled {
-				log.Infof("server: config reloaded (actor %q, narrator %q)", next.Actor.Model, next.Narrator.Model)
-			} else {
-				log.Infof("server: config reloaded (actor %q, narrator disabled)", next.Actor.Model)
-			}
+			log.Infof("server: config reloaded (%s)", formatAgentSummary(next))
 		}, func(werr error) {
 			log.Errorf("server: config reload failed: %v", werr)
 		})
@@ -209,9 +201,12 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /matches/{id}", s.handleMatchPage)
 	s.mux.HandleFunc("DELETE /matches/{id}", s.handleDeleteMatch)
+	s.mux.HandleFunc("GET /matches/{id}/options", s.handleOptionsModal)
+	s.mux.HandleFunc("POST /matches/{id}/options", s.handleUpdateOptions)
 	s.mux.HandleFunc("GET /matches/{id}/actions", s.handleActions)
 	s.mux.HandleFunc("GET /matches/{id}/actions/{action}", s.handleActionTargets)
 	s.mux.HandleFunc("POST /matches/{id}/turn", s.handleTurn)
+	s.mux.HandleFunc("POST /matches/{id}/turn/cancel", s.handleTurnCancel)
 
 	s.mux.HandleFunc("POST /matches/{id}/pending/retry", s.handlePendingRetry)
 	s.mux.HandleFunc("POST /matches/{id}/pending/skip", s.handlePendingSkip)
@@ -252,6 +247,7 @@ func (s *Server) handleMatchList(w http.ResponseWriter, r *http.Request) {
 	for i, sm := range listed.Matches {
 		cards[i] = component.MatchCardView{
 			ID:          sm.ID,
+			Controller:  s.effectiveController(sm.Options),
 			PlayerName:  sm.PlayerName,
 			FoeName:     sm.FoeName,
 			FoePortrait: portraitURL(sm.FoeID, sm.FoePortrait),
@@ -271,8 +267,15 @@ func (s *Server) handleMatchList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNewMatchPage(w http.ResponseWriter, r *http.Request) {
+	actorEnabled := s.agents.ActorEnabled(agent.Override{})
+	ctrl := save.ControllerHumanVsAgent
+	if !actorEnabled {
+		ctrl = save.ControllerHumanVsHuman
+	}
 	data := component.NewMatchData{
-		Opponents: s.buildOpponentOptions(),
+		Opponents:    s.buildOpponentOptions(),
+		Controller:   ctrl,
+		ActorEnabled: actorEnabled,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = component.NewMatchPage(data).Render(r.Context(), w)
@@ -286,12 +289,21 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 
 	playerID := strings.TrimSpace(r.FormValue("player"))
 	foeID := strings.TrimSpace(r.FormValue("foe"))
+	actorEnabled := s.agents.ActorEnabled(agent.Override{})
+	controller := save.ParseController(r.FormValue("controller"))
+	if !actorEnabled {
+		controller = save.ControllerHumanVsHuman
+	}
 
-	lm, err := s.store.Create(playerID, foeID)
+	lm, err := s.store.Create(playerID, foeID, save.Options{
+		Controller: controller,
+	})
 	if err != nil {
 		data := component.NewMatchData{
-			Opponents: s.buildOpponentOptions(),
-			Error:     err.Error(),
+			Opponents:    s.buildOpponentOptions(),
+			Controller:   controller,
+			ActorEnabled: actorEnabled,
+			Error:        err.Error(),
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusBadRequest)
@@ -303,7 +315,7 @@ func (s *Server) handleCreateMatch(w http.ResponseWriter, r *http.Request) {
 	s.matches[lm.ID] = &matchSession{loaded: lm}
 	s.mu.Unlock()
 
-	log.Infof("server: match %s created (%s vs %s)", lm.ID, playerID, foeID)
+	log.Infof("server: match %s created (%s vs %s, %s)", lm.ID, playerID, foeID, controller)
 	http.Redirect(w, r, "/matches/"+lm.ID, http.StatusSeeOther)
 }
 
@@ -350,6 +362,81 @@ func (s *Server) handleMatchPage(w http.ResponseWriter, r *http.Request) {
 	_ = component.Page(data).Render(r.Context(), w)
 }
 
+func (s *Server) handleOptionsModal(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	lm := sess.loaded
+	active := lm.Match.Outcome == combat.OutcomeOngoing && lm.Pending == nil
+	var data component.OptionsModalData
+	if active {
+		data = s.buildOptionsModalData(lm)
+	}
+	sess.mu.Unlock()
+
+	if !active {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_ = component.OptionsModal(data).Render(r.Context(), w)
+}
+
+func (s *Server) handleUpdateOptions(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "invalid form", http.StatusBadRequest)
+		return
+	}
+
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	if lm.Match.Outcome != combat.OutcomeOngoing || lm.Pending != nil {
+		s.renderAppShell(w, r, lm)
+		return
+	}
+
+	cfg := s.agents.Config()
+	actorEnabled := r.FormValue("actor_enabled") == "1"
+	actorModel := strings.TrimSpace(r.FormValue("actor_model"))
+	narratorEnabled := r.FormValue("narrator_enabled") == "1"
+	narratorModel := strings.TrimSpace(r.FormValue("narrator_model"))
+	controller := save.ParseController(r.FormValue("controller"))
+	if !actorEnabled {
+		controller = save.ControllerHumanVsHuman
+	}
+
+	lm.Options = save.Options{
+		Controller: controller,
+		Actor:      buildAgentOptions(actorEnabled, cfg.Actor.Enabled, actorModel),
+		Narrator:   buildAgentOptions(narratorEnabled, cfg.Narrator.Enabled, narratorModel),
+	}
+	if controller != save.ControllerHumanVsHuman {
+		lm.StagedChoice = nil
+	}
+
+	if serr := s.store.Save(lm); serr != nil {
+		log.Errorf("server: save options %q: %v", lm.ID, serr)
+	} else {
+		log.Infof("server: match %s options updated (controller=%s, actor=%v, narrator=%v)",
+			lm.ID, controller, actorEnabled, narratorEnabled)
+	}
+
+	s.renderAppShell(w, r, lm)
+}
+
 func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sess, err := s.getSession(id)
@@ -359,12 +446,11 @@ func (s *Server) handleActions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sess.mu.Lock()
-	actions := buildActions(sess.loaded.Match)
-	disabled := sess.loaded.Match.Outcome != combat.OutcomeOngoing || sess.loaded.Pending != nil
+	data := s.buildActionListData(sess.loaded)
 	sess.mu.Unlock()
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = component.ActionList(id, actions, disabled).Render(r.Context(), w)
+	_ = component.ActionList(data).Render(r.Context(), w)
 }
 
 func (s *Server) handleActionTargets(w http.ResponseWriter, r *http.Request) {
@@ -378,7 +464,8 @@ func (s *Server) handleActionTargets(w http.ResponseWriter, r *http.Request) {
 	}
 
 	sess.mu.Lock()
-	data, ok := buildTargetPicker(matchID, sess.loaded.Match, actionID, "")
+	side := s.actingSide(sess.loaded)
+	data, ok := buildTargetPicker(matchID, sess.loaded.Match, side, actionID, "")
 	sess.mu.Unlock()
 
 	if !ok {
@@ -395,6 +482,26 @@ func (s *Server) handleActionTargets(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("HX-Trigger", string(trigger))
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = component.TargetPicker(data).Render(r.Context(), w)
+}
+
+func (s *Server) handleTurnCancel(w http.ResponseWriter, r *http.Request) {
+	sess, err := s.getSession(r.PathValue("id"))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+
+	sess.mu.Lock()
+	defer sess.mu.Unlock()
+
+	lm := sess.loaded
+	if lm.StagedChoice != nil {
+		lm.StagedChoice = nil
+		if serr := s.store.Save(lm); serr != nil {
+			log.Errorf("server: save turn cancel %q: %v", lm.ID, serr)
+		}
+	}
+	s.renderAppShell(w, r, lm)
 }
 
 func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
@@ -421,27 +528,61 @@ func (s *Server) handleTurn(w http.ResponseWriter, r *http.Request) {
 	lm := sess.loaded
 	m := lm.Match
 
-	if lm.Pending != nil {
+	if lm.Pending != nil || m.Outcome != combat.OutcomeOngoing {
 		s.renderTurnResult(w, r, lm)
 		return
 	}
 
-	if err := m.ValidateChoice(combat.SidePlayer, choice); err != nil {
-		picker, found := buildTargetPicker(matchID, m, choice.Action, err.Error())
-		actions := buildActions(m)
-		disabled := m.Outcome != combat.OutcomeOngoing
+	switch s.effectiveController(lm.Options) {
+	case save.ControllerAgentVsAgent:
+		s.executeAgentVsAgentTurnLocked(r.Context(), lm)
+		s.renderTurnResult(w, r, lm)
+		return
 
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		if found && picker.Action.Target.NeedsChoice() {
-			_ = component.TargetPicker(picker).Render(r.Context(), w)
+	case save.ControllerHumanVsHuman:
+		side := s.actingSide(lm)
+		if err := m.ValidateChoice(side, choice); err != nil {
+			picker, found := buildTargetPicker(matchID, m, side, choice.Action, err.Error())
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if found && picker.Action.Target.NeedsChoice() {
+				_ = component.TargetPicker(picker).Render(r.Context(), w)
+				return
+			}
+			_ = component.ActionList(s.buildActionListData(lm)).Render(r.Context(), w)
 			return
 		}
-		_ = component.ActionList(matchID, actions, disabled).Render(r.Context(), w)
-		return
-	}
 
-	s.executeTurnLocked(r.Context(), lm, choice)
-	s.renderTurnResult(w, r, lm)
+		if side == combat.SidePlayer {
+			c := choice
+			lm.StagedChoice = &c
+			if serr := s.store.Save(lm); serr != nil {
+				log.Errorf("server: save staged choice %q: %v", lm.ID, serr)
+			}
+			s.renderTurnResult(w, r, lm)
+			return
+		}
+
+		playerChoice := *lm.StagedChoice
+		lm.StagedChoice = nil
+		s.resolveSteppedTurnLocked(r.Context(), lm, playerChoice, choice)
+		s.renderTurnResult(w, r, lm)
+		return
+
+	default:
+		if err := m.ValidateChoice(combat.SidePlayer, choice); err != nil {
+			picker, found := buildTargetPicker(matchID, m, combat.SidePlayer, choice.Action, err.Error())
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			if found && picker.Action.Target.NeedsChoice() {
+				_ = component.TargetPicker(picker).Render(r.Context(), w)
+				return
+			}
+			_ = component.ActionList(s.buildActionListData(lm)).Render(r.Context(), w)
+			return
+		}
+
+		s.executeHumanVsAgentTurnLocked(r.Context(), lm, choice)
+		s.renderTurnResult(w, r, lm)
+	}
 }
 
 func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
@@ -463,17 +604,20 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 
 	switch p.Kind {
 	case save.FailureActor:
-		if p.PlayerChoice == nil {
-			lm.Pending = nil
-			_ = s.store.Save(lm)
-		} else {
+		if p.PlayerChoice != nil {
 			choice := *p.PlayerChoice
 			lm.Pending = nil
-			s.executeTurnLocked(r.Context(), lm, choice)
+			s.executeHumanVsAgentTurnLocked(r.Context(), lm, choice)
+		} else if lm.Options.EffectiveController() == save.ControllerAgentVsAgent {
+			lm.Pending = nil
+			s.executeAgentVsAgentTurnLocked(r.Context(), lm)
+		} else {
+			lm.Pending = nil
+			_ = s.store.Save(lm)
 		}
 
 	case save.FailureNarrator:
-		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, p.Turn, nil, nil)
+		text, nerr := s.agents.NarrateTurn(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, p.Turn, nil, nil, narratorOverride(lm))
 		if nerr != nil {
 			log.Errorf("server: match %s retry narrator turn %d failed: %v", lm.ID, p.Turn, nerr)
 			p.Error = nerr.Error()
@@ -488,7 +632,7 @@ func (s *Server) handlePendingRetry(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case save.FailureOpening:
-		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
+		text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt, narratorOverride(lm))
 		if oerr != nil {
 			log.Errorf("server: match %s retry opening failed: %v", lm.ID, oerr)
 			p.Error = oerr.Error()
@@ -632,14 +776,15 @@ func (s *Server) handleOpeningGenerate(w http.ResponseWriter, r *http.Request) {
 	defer sess.mu.Unlock()
 
 	lm := sess.loaded
-	if !s.agents.OpeningEnabled() || len(lm.Match.History) > 0 || lm.Pending != nil {
+	narrOv := narratorOverride(lm)
+	if !s.agents.OpeningEnabled(narrOv) || len(lm.Match.History) > 0 || lm.Pending != nil {
 		s.renderAppShell(w, r, lm)
 		return
 	}
 
 	lm.OpeningPrompt = strings.TrimSpace(r.FormValue("prompt"))
 
-	text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
+	text, oerr := s.agents.NarrateOpening(r.Context(), lm.Match, lm.PlayerID, lm.FoeID, lm.OpeningPrompt, narrOv)
 	if oerr != nil {
 		log.Errorf("server: match %s opening failed: %v", lm.ID, oerr)
 		lm.Pending = &save.PendingFailure{
@@ -667,7 +812,7 @@ func (s *Server) handleOpeningRewrite(w http.ResponseWriter, r *http.Request) {
 	defer sess.mu.Unlock()
 
 	lm := sess.loaded
-	if !s.agents.NarratorEnabled() || lm.Pending != nil {
+	if !s.agents.NarratorEnabled(narratorOverride(lm)) || lm.Pending != nil {
 		s.renderAppShell(w, r, lm)
 		return
 	}
@@ -696,7 +841,7 @@ func (s *Server) handleTurnRewrite(w http.ResponseWriter, r *http.Request) {
 	defer sess.mu.Unlock()
 
 	lm := sess.loaded
-	if !s.agents.NarratorEnabled() || lm.Pending != nil || turnNum < 1 || turnNum > len(lm.Match.History) {
+	if !s.agents.NarratorEnabled(narratorOverride(lm)) || lm.Pending != nil || turnNum < 1 || turnNum > len(lm.Match.History) {
 		s.renderAppShell(w, r, lm)
 		return
 	}
@@ -733,15 +878,36 @@ func (s *Server) handleTurnRevert(w http.ResponseWriter, r *http.Request) {
 	s.renderAppShell(w, r, lm)
 }
 
-func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerChoice combat.Choice) {
+func (s *Server) executeAgentVsAgentTurnLocked(ctx context.Context, lm *save.Loaded) {
 	m := lm.Match
 
-	foeChoice, err := s.agents.ChooseAction(ctx, m)
+	playerChoice, err := s.agents.ChooseAction(ctx, m, combat.SidePlayer, actorOverride(lm))
 	if err != nil {
-		log.Errorf("server: match %s actor failed: %v", lm.ID, err)
+		log.Errorf("server: match %s player actor failed: %v", lm.ID, err)
+		lm.Pending = &save.PendingFailure{
+			Kind:  save.FailureActor,
+			Side:  combat.SidePlayer,
+			Error: err.Error(),
+		}
+		if serr := s.store.Save(lm); serr != nil {
+			log.Errorf("server: save player actor failure %q: %v", lm.ID, serr)
+		}
+		return
+	}
+
+	s.executeHumanVsAgentTurnLocked(ctx, lm, playerChoice)
+}
+
+func (s *Server) executeHumanVsAgentTurnLocked(ctx context.Context, lm *save.Loaded, playerChoice combat.Choice) {
+	m := lm.Match
+
+	foeChoice, err := s.agents.ChooseAction(ctx, m, combat.SideFoe, actorOverride(lm))
+	if err != nil {
+		log.Errorf("server: match %s foe actor failed: %v", lm.ID, err)
 		c := playerChoice
 		lm.Pending = &save.PendingFailure{
 			Kind:         save.FailureActor,
+			Side:         combat.SideFoe,
 			PlayerChoice: &c,
 			Error:        err.Error(),
 		}
@@ -750,6 +916,12 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 		}
 		return
 	}
+
+	s.resolveSteppedTurnLocked(ctx, lm, playerChoice, foeChoice)
+}
+
+func (s *Server) resolveSteppedTurnLocked(ctx context.Context, lm *save.Loaded, playerChoice, foeChoice combat.Choice) {
+	m := lm.Match
 
 	if _, err := m.Step(playerChoice, foeChoice); err != nil {
 		log.Errorf("server: match %s step failed: %v", lm.ID, err)
@@ -776,11 +948,12 @@ func (s *Server) executeTurnLocked(ctx context.Context, lm *save.Loaded, playerC
 		log.Errorf("server: save turn %q: %v", lm.ID, err)
 	}
 
-	if !s.agents.NarratorEnabled() {
+	narrOv := narratorOverride(lm)
+	if !s.agents.NarratorEnabled(narrOv) {
 		return
 	}
 
-	text, nerr := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, m.Turn, nil, nil)
+	text, nerr := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, m.Turn, nil, nil, narrOv)
 	if nerr != nil {
 		log.Errorf("server: match %s narrator turn %d failed: %v", lm.ID, m.Turn, nerr)
 		lm.Pending = &save.PendingFailure{
@@ -808,9 +981,10 @@ func (s *Server) runSequentialRewriteLocked(
 	backupNarrations []string,
 ) {
 	m := lm.Match
+	narrOv := narratorOverride(lm)
 
 	if startAt == 0 {
-		text, err := s.agents.NarrateOpening(ctx, m, lm.PlayerID, lm.FoeID, lm.OpeningPrompt)
+		text, err := s.agents.NarrateOpening(ctx, m, lm.PlayerID, lm.FoeID, lm.OpeningPrompt, narrOv)
 		if err != nil {
 			log.Errorf("server: match %s rewrite opening failed: %v", lm.ID, err)
 			lm.Pending = &save.PendingFailure{
@@ -832,7 +1006,7 @@ func (s *Server) runSequentialRewriteLocked(
 
 	for k := startAt; k <= len(m.History); k++ {
 		postYou, postFoe := s.snapshotOpponents(lm, k)
-		text, err := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, k, postYou, postFoe)
+		text, err := s.agents.NarrateTurn(ctx, m, lm.PlayerID, lm.FoeID, lm.Opening, lm.OpeningPrompt, k, postYou, postFoe, narrOv)
 		if err != nil {
 			log.Errorf("server: match %s rewrite turn %d failed: %v", lm.ID, k, err)
 			lm.Pending = &save.PendingFailure{
@@ -927,16 +1101,21 @@ func (s *Server) buildPageData(lm *save.Loaded) component.PageData {
 	m := lm.Match
 	total := len(m.History)
 	hasPending := lm.Pending != nil
-	narrEnabled := s.agents.NarratorEnabled()
+	narrOv := narratorOverride(lm)
+	narrEnabled := s.agents.NarratorEnabled(narrOv)
+	ctrl := s.effectiveController(lm.Options)
+	pLabel, fLabel := sideLabels(ctrl)
 
 	turns := make([]component.TurnView, total)
 	for i, d := range m.History {
 		turnNum := i + 1
 		turns[i] = component.TurnView{
-			MatchID:    lm.ID,
-			Delta:      d,
-			CanRewrite: narrEnabled && !hasPending,
-			CanRevert:  !hasPending && turnNum < total && turnNum <= len(lm.States),
+			MatchID:     lm.ID,
+			Delta:       d,
+			PlayerLabel: pLabel,
+			FoeLabel:    fLabel,
+			CanRewrite:  narrEnabled && !hasPending,
+			CanRevert:   !hasPending && turnNum < total && turnNum <= len(lm.States),
 		}
 	}
 
@@ -946,16 +1125,166 @@ func (s *Server) buildPageData(lm *save.Loaded) component.PageData {
 		MatchID:         lm.ID,
 		Turn:            m.Turn,
 		Outcome:         m.Outcome,
+		Controller:      ctrl,
+		ActingSide:      s.actingSide(lm),
+		HasStagedChoice: lm.StagedChoice != nil,
 		Opening:         lm.Opening,
 		OpeningPrompt:   lm.OpeningPrompt,
-		OpeningAllowed:  s.agents.OpeningEnabled(),
+		OpeningAllowed:  s.agents.OpeningEnabled(narrOv),
 		NarratorEnabled: narrEnabled,
 		Pending:         component.BuildPendingView(lm.Pending),
 		Player:          buildSide(lm, combat.SidePlayer, prevPlayer),
 		Foe:             buildSide(lm, combat.SideFoe, prevFoe),
 		Turns:           turns,
-		Actions:         buildActions(m),
+		ActionList:      s.buildActionListData(lm),
 	}
+}
+
+func (s *Server) buildOptionsModalData(lm *save.Loaded) component.OptionsModalData {
+	cfg := s.agents.Config()
+	actorOv := actorOverride(lm)
+	narrOv := narratorOverride(lm)
+
+	rawModels := cfg.AvailableModels()
+	seen := make(map[string]struct{}, len(rawModels)+2)
+	models := make([]component.ModelOptionView, 0, len(rawModels)+2)
+	for _, mc := range rawModels {
+		seen[mc.ID] = struct{}{}
+		models = append(models, component.ModelOptionView{
+			ID:    mc.ID,
+			Label: formatModelOptionLabel(mc),
+		})
+	}
+	for _, savedID := range []string{actorOv.Model, narrOv.Model} {
+		id := strings.TrimSpace(savedID)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		models = append(models, component.ModelOptionView{
+			ID:    id,
+			Label: id,
+		})
+	}
+
+	return component.OptionsModalData{
+		MatchID:              lm.ID,
+		Controller:           s.effectiveController(lm.Options),
+		ActorEnabled:         s.agents.ActorEnabled(actorOv),
+		ActorModel:           actorOv.Model,
+		ActorDefaultModel:    cfg.Actor.Model,
+		NarratorEnabled:      s.agents.NarratorEnabled(narrOv),
+		NarratorModel:        narrOv.Model,
+		NarratorDefaultModel: cfg.Narrator.Model,
+		Models:               models,
+	}
+}
+
+func formatModelOptionLabel(m config.ModelConfig) string {
+	var tags []string
+	if m.Think != "" {
+		tags = append(tags, m.Think)
+	}
+	if m.Tier != "" {
+		tags = append(tags, m.Tier)
+	}
+	if len(tags) == 0 {
+		return m.ID
+	}
+	return m.ID + " · " + strings.Join(tags, "/")
+}
+
+func buildAgentOptions(enabled, globalEnabled bool, model string) *save.AgentOptions {
+	model = strings.TrimSpace(model)
+	var enPtr *bool
+	if enabled != globalEnabled {
+		v := enabled
+		enPtr = &v
+	}
+	if enPtr == nil && model == "" {
+		return nil
+	}
+	return &save.AgentOptions{
+		Enabled: enPtr,
+		Model:   model,
+	}
+}
+
+func actorOverride(lm *save.Loaded) agent.Override {
+	return actorOverrideFromOptions(lm.Options)
+}
+
+func actorOverrideFromOptions(opts save.Options) agent.Override {
+	if opts.Actor == nil {
+		return agent.Override{}
+	}
+	return agent.Override{
+		Enabled: opts.Actor.Enabled,
+		Model:   opts.Actor.Model,
+	}
+}
+
+func narratorOverride(lm *save.Loaded) agent.Override {
+	if lm.Options.Narrator == nil {
+		return agent.Override{}
+	}
+	return agent.Override{
+		Enabled: lm.Options.Narrator.Enabled,
+		Model:   lm.Options.Narrator.Model,
+	}
+}
+
+func (s *Server) effectiveController(opts save.Options) save.ControllerMode {
+	if !s.agents.ActorEnabled(actorOverrideFromOptions(opts)) {
+		return save.ControllerHumanVsHuman
+	}
+	return opts.EffectiveController()
+}
+
+func (s *Server) actingSide(lm *save.Loaded) combat.Side {
+	if s.effectiveController(lm.Options) == save.ControllerHumanVsHuman && lm.StagedChoice != nil {
+		return combat.SideFoe
+	}
+	return combat.SidePlayer
+}
+
+func sideLabels(ctrl save.ControllerMode) (string, string) {
+	switch ctrl {
+	case save.ControllerHumanVsHuman:
+		return "p1", "p2"
+	case save.ControllerAgentVsAgent:
+		return "a1", "a2"
+	default:
+		return "you", "foe"
+	}
+}
+
+func (s *Server) buildActionListData(lm *save.Loaded) component.ActionListData {
+	side := s.actingSide(lm)
+	return component.ActionListData{
+		MatchID:         lm.ID,
+		Controller:      s.effectiveController(lm.Options),
+		ActingSide:      side,
+		ActingName:      lm.Match.Opponent(side).Name(),
+		HasStagedChoice: lm.StagedChoice != nil,
+		Actions:         buildActions(lm.Match, side),
+		Ended:           lm.Match.Outcome != combat.OutcomeOngoing || lm.Pending != nil,
+	}
+}
+
+func formatAgentSummary(cfg config.Config) string {
+	actorPart := "actor disabled"
+	if cfg.Actor.Enabled {
+		actorPart = fmt.Sprintf("actor %q", cfg.Actor.Model)
+	}
+	narrPart := "narrator disabled"
+	if cfg.Narrator.Enabled {
+		narrPart = fmt.Sprintf("narrator %q", cfg.Narrator.Model)
+	}
+	return actorPart + ", " + narrPart
 }
 
 func buildSide(lm *save.Loaded, side combat.Side, prevOpp sen.Opponent) component.SideView {
@@ -997,8 +1326,8 @@ func buildSide(lm *save.Loaded, side combat.Side, prevOpp sen.Opponent) componen
 	}
 }
 
-func buildActions(m *combat.Match) []component.ActionView {
-	all := m.Player.Actions()
+func buildActions(m *combat.Match, side combat.Side) []component.ActionView {
+	all := m.Opponent(side).Actions()
 	out := make([]component.ActionView, len(all))
 	for i, a := range all {
 		badge, cls := component.TargetBadge(a.Target)
@@ -1014,9 +1343,9 @@ func buildActions(m *combat.Match) []component.ActionView {
 	return out
 }
 
-func buildTargetPicker(matchID string, m *combat.Match, actionID, errMsg string) (component.TargetPickerData, bool) {
+func buildTargetPicker(matchID string, m *combat.Match, side combat.Side, actionID, errMsg string) (component.TargetPickerData, bool) {
 	var found *sen.Action
-	for _, a := range m.Player.Actions() {
+	for _, a := range m.Opponent(side).Actions() {
 		if a.ID == actionID {
 			aCopy := a
 			found = &aCopy
@@ -1027,7 +1356,7 @@ func buildTargetPicker(matchID string, m *combat.Match, actionID, errMsg string)
 		return component.TargetPickerData{}, false
 	}
 
-	pool := m.ActionTargets(combat.SidePlayer, *found)
+	pool := m.ActionTargets(side, *found)
 	targets := make([]component.TargetView, len(pool))
 	usableCount := 0
 	for i, t := range pool {
@@ -1048,9 +1377,13 @@ func buildTargetPicker(matchID string, m *combat.Match, actionID, errMsg string)
 		maxCount = min(maxCount, usableCount)
 	}
 
-	focusSide := "foe"
+	targetSide := combat.OtherSide(side)
 	if found.Target.Side == sen.TargetSideSelf {
-		focusSide = "you"
+		targetSide = side
+	}
+	focusSide := "you"
+	if targetSide == combat.SideFoe {
+		focusSide = "foe"
 	}
 
 	badge, cls := component.TargetBadge(found.Target)

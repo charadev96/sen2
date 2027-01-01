@@ -35,6 +35,7 @@ func FormatIgnoredSaves(saves, plugins int) string {
 // MatchCardView describes one saved match on the match selection screen.
 type MatchCardView struct {
 	ID          string
+	Controller  save.ControllerMode
 	PlayerName  string
 	FoeName     string
 	FoePortrait string
@@ -42,6 +43,40 @@ type MatchCardView struct {
 	Outcome     combat.Outcome
 	Date        time.Time
 	HasPending  bool
+}
+
+// FormatControllerShort returns a concise label for non-default controller modes,
+// or an empty string for the default Human vs Agent mode.
+func FormatControllerShort(c save.ControllerMode) string {
+	switch c {
+	case save.ControllerHumanVsHuman:
+		return "2P"
+	case save.ControllerAgentVsAgent:
+		return "AI vs AI"
+	default:
+		return ""
+	}
+}
+
+func defaultModelLabel(model string) string {
+	if m := strings.TrimSpace(model); m != "" {
+		return "Default (" + m + ")"
+	}
+	return "Default (none)"
+}
+
+func actingTabKey(side combat.Side) string {
+	if side == combat.SideFoe {
+		return "foe"
+	}
+	return "you"
+}
+
+func sideSlotLabel(side combat.Side) string {
+	if side == combat.SideFoe {
+		return "P2"
+	}
+	return "P1"
 }
 
 // OpponentOptionView describes a selectable opponent on the new match screen.
@@ -53,8 +88,40 @@ type OpponentOptionView struct {
 
 // NewMatchData holds data for the new match creation screen.
 type NewMatchData struct {
-	Opponents []OpponentOptionView
-	Error     string
+	Opponents    []OpponentOptionView
+	Controller   save.ControllerMode
+	ActorEnabled bool
+	Error        string
+}
+
+// ModelOptionView describes a selectable LLM model profile in the options modal.
+type ModelOptionView struct {
+	ID    string
+	Label string
+}
+
+// OptionsModalData holds data for the save-local match options modal.
+type OptionsModalData struct {
+	MatchID              string
+	Controller           save.ControllerMode
+	ActorEnabled         bool
+	ActorModel           string
+	ActorDefaultModel    string
+	NarratorEnabled      bool
+	NarratorModel        string
+	NarratorDefaultModel string
+	Models               []ModelOptionView
+}
+
+// ActionListData holds data for rendering the action sheet body.
+type ActionListData struct {
+	MatchID         string
+	Controller      save.ControllerMode
+	ActingSide      combat.Side
+	ActingName      string
+	HasStagedChoice bool
+	Actions         []ActionView
+	Ended           bool
 }
 
 // PendingView describes a persisted agent failure awaiting user recovery.
@@ -70,6 +137,9 @@ type PageData struct {
 	MatchID         string
 	Turn            int
 	Outcome         combat.Outcome
+	Controller      save.ControllerMode
+	ActingSide      combat.Side
+	HasStagedChoice bool
 	Opening         string
 	OpeningPrompt   string
 	OpeningAllowed  bool
@@ -78,7 +148,7 @@ type PageData struct {
 	Player          SideView
 	Foe             SideView
 	Turns           []TurnView
-	Actions         []ActionView
+	ActionList      ActionListData
 }
 
 // SideView describes one combatant's portrait and meter panel.
@@ -245,10 +315,12 @@ type TargetView struct {
 
 // TurnView wraps a TurnDelta with per-turn UI capabilities.
 type TurnView struct {
-	MatchID    string
-	Delta      combat.TurnDelta
-	CanRewrite bool
-	CanRevert  bool
+	MatchID     string
+	Delta       combat.TurnDelta
+	PlayerLabel string
+	FoeLabel    string
+	CanRewrite  bool
+	CanRevert   bool
 }
 
 // TurnUpdateData holds fragments returned after a clean turn resolution via HTMX.
@@ -271,7 +343,14 @@ func BuildPendingView(p *save.PendingFailure) *PendingView {
 	canSkip := false
 	switch p.Kind {
 	case save.FailureActor:
-		title = "Actor failed"
+		switch p.Side {
+		case combat.SidePlayer:
+			title = "Actor failed · Player"
+		case combat.SideFoe:
+			title = "Actor failed · Foe"
+		default:
+			title = "Actor failed"
+		}
 		canSkip = false
 	case save.FailureNarrator:
 		title = fmt.Sprintf("Narrator failed · Turn %d", p.Turn)

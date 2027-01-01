@@ -300,17 +300,19 @@ func appendPostMessages(msgs []provider.Message, post config.PostPrompt) []provi
 	return msgs
 }
 
-func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
+func buildActorUserPrompt(m *combat.Match, youSide combat.Side, deltasWindow int) string {
+	foeSide := combat.OtherSide(youSide)
+
 	var recent []turnDeltaJSON
 	if deltasWindow > 0 && len(m.History) > 0 {
 		start := max(0, len(m.History)-deltasWindow)
 		recent = make([]turnDeltaJSON, 0, len(m.History)-start)
 		for _, d := range m.History[start:] {
-			recent = append(recent, buildTurnDeltaJSON(d, combat.SideFoe))
+			recent = append(recent, buildTurnDeltaJSON(d, youSide))
 		}
 	}
 
-	usableActions := m.UsableActions(combat.SideFoe)
+	usableActions := m.UsableActions(youSide)
 	actions := make([]actorActionJSON, 0, len(usableActions))
 	needFoeTargets := false
 	needSelfTargets := false
@@ -355,12 +357,12 @@ func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
 	if needFoeTargets || needSelfTargets {
 		t := &actorTargetsJSON{}
 		if needFoeTargets {
-			for _, tgt := range m.UsableTargets(combat.SidePlayer) {
+			for _, tgt := range m.UsableTargets(foeSide) {
 				t.Foe = append(t.Foe, targetOptionJSON{ID: tgt.ID, Desc: tgt.Desc})
 			}
 		}
 		if needSelfTargets {
-			for _, tgt := range m.UsableTargets(combat.SideFoe) {
+			for _, tgt := range m.UsableTargets(youSide) {
 				t.Self = append(t.Self, targetOptionJSON{ID: tgt.ID, Desc: tgt.Desc})
 			}
 		}
@@ -369,16 +371,19 @@ func buildActorUserPrompt(m *combat.Match, deltasWindow int) string {
 		}
 	}
 
+	youOpp := m.Opponent(youSide)
+	foeOpp := m.Opponent(foeSide)
+
 	payload := actorPromptJSON{
 		Turn: m.Turn + 1,
 		Combatants: roleProfilesJSON{
-			You: profileJSON{Name: m.Foe.Name(), Desc: m.Foe.Desc()},
-			Foe: profileJSON{Name: m.Player.Name(), Desc: m.Player.Desc()},
+			You: profileJSON{Name: youOpp.Name(), Desc: youOpp.Desc()},
+			Foe: profileJSON{Name: foeOpp.Name(), Desc: foeOpp.Desc()},
 		},
 		RecentTurns: recent,
 		State: stateJSON{
-			You: metersMap(m.Foe),
-			Foe: metersMap(m.Player),
+			You: metersMap(youOpp),
+			Foe: metersMap(foeOpp),
 		},
 		Actions: actions,
 		Targets: targets,

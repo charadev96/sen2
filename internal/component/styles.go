@@ -19,10 +19,12 @@ var (
 	actionsCSS []byte
 	//go:embed matches.css
 	matchesCSS []byte
+	//go:embed options.css
+	optionsCSS []byte
 )
 
 var (
-	stylesBundle = bytes.Join([][]byte{baseCSS, feedCSS, metersCSS, actionsCSS, matchesCSS}, []byte("\n"))
+	stylesBundle = bytes.Join([][]byte{baseCSS, feedCSS, metersCSS, actionsCSS, matchesCSS, optionsCSS}, []byte("\n"))
 	stylesETag   = func() string {
 		sum := sha256.Sum256(stylesBundle)
 		return `"` + hex.EncodeToString(sum[:8]) + `"`

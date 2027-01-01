@@ -132,8 +132,22 @@ templ TurnCard(t TurnView) {
 		<details class="delta">
 			<summary class="delta-summary">
 				<span class="delta-summary-actions">
-					<span>{ t.Delta.Actions.Player.Action }</span>
-					<span>{ t.Delta.Actions.Foe.Action }</span>
+					if t.Delta.Actions.Player.Action != "" {
+						<span class="delta-key-icon">
+							@deltaIcon(actionIcon(t.Delta.Actions.Player, combat.SidePlayer, t.Delta.Deliveries))
+							<span class="delta-key-text">{ t.Delta.Actions.Player.Action }</span>
+						</span>
+					} else {
+						<span></span>
+					}
+					if t.Delta.Actions.Foe.Action != "" {
+						<span class="delta-key-icon">
+							@deltaIcon(actionIcon(t.Delta.Actions.Foe, combat.SideFoe, t.Delta.Deliveries))
+							<span class="delta-key-text">{ t.Delta.Actions.Foe.Action }</span>
+						</span>
+					} else {
+						<span></span>
+					}
 				</span>
 			</summary>
 			<div class="delta-body">
@@ -143,7 +157,7 @@ templ TurnCard(t TurnView) {
 				</div>
 				<div class="delta-cols">
 					<div class="delta-col">
-						@actionGroup(t.Delta.Actions.Player, combat.SidePlayer)
+						@actionGroup(t.Delta.Actions.Player, combat.SidePlayer, t.Delta.Deliveries)
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SidePlayer, combat.SidePlayer)
 					</div>
 					<div class="delta-col">
@@ -156,7 +170,7 @@ templ TurnCard(t TurnView) {
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SideFoe, combat.SidePlayer)
 					</div>
 					<div class="delta-col">
-						@actionGroup(t.Delta.Actions.Foe, combat.SideFoe)
+						@actionGroup(t.Delta.Actions.Foe, combat.SideFoe, t.Delta.Deliveries)
 						@deliveryTargetsColumn(t.Delta.Deliveries, combat.SideFoe, combat.SideFoe)
 					</div>
 				</div>
@@ -224,16 +238,12 @@ templ narrationText(text string) {
 	</p>
 }
 
-templ actionGroup(a combat.ActionDelta, side combat.Side) {
+templ actionGroup(a combat.ActionDelta, side combat.Side, deliveries []combat.DeliveryDelta) {
 	if a.Action != "" {
 		<div class="delta-group">
 			<div class="delta-line delta-line-action">
 				<span class="delta-key delta-key-icon">
-					if side == combat.SidePlayer {
-						@deltaIcon("arrow_forward")
-					} else {
-						@deltaIcon("arrow_back")
-					}
+					@deltaIcon(actionIcon(a, side, deliveries))
 					<span class="delta-key-text">{ a.Action }</span>
 				</span>
 				if a.Result != "" {
@@ -302,7 +312,14 @@ templ deliveryTargetsColumn(deliveries []combat.DeliveryDelta, from, to combat.S
 			for _, tgt := range d.Targets {
 				<div class="delta-group">
 					<div class="delta-line delta-line-target">
-						<span class="delta-key">{ tgt.ID }</span>
+						<span class="delta-key delta-key-icon">
+							if to == combat.SideFoe {
+								@deltaIconFlip("call_received")
+							} else {
+								@deltaIcon("call_received")
+							}
+							<span class="delta-key-text">{ tgt.ID }</span>
+						</span>
 						if tgt.Result != "" {
 							<span class={ "delta-val", resultClass(tgt.Result) }>{ string(tgt.Result) }</span>
 						}
@@ -333,19 +350,39 @@ templ tickGroup(tick *combat.TickDelta) {
 }
 
 templ noteLine(n string) {
-	<div class="delta-note">
-		@deltaIcon("edit")
-		<span>{ n }</span>
-	</div>
+	<div class="delta-note">{ n }</div>
 }
 
 templ diffLine(c state.Change) {
 	<div class="delta-line delta-line-diff">
 		<span class="delta-key">{ c.Path }</span>
 		<span class="delta-val">
-			<span class="delta-from">{ fmt.Sprintf("%v→", c.From) }</span><span class="delta-to">{ fmt.Sprint(c.To) }</span>
+			<span class="delta-from">{ formatDiffVal(c.From) + "→" }</span><span class="delta-to">{ formatDiffVal(c.To) }</span>
 		</span>
 	</div>
+}
+
+func isSelfAction(a combat.ActionDelta, side combat.Side, deliveries []combat.DeliveryDelta) bool {
+	for _, d := range deliveries {
+		if d.From != side {
+			continue
+		}
+		return d.To == side
+	}
+	return len(a.Targets) == 0
+}
+
+func actionIcon(a combat.ActionDelta, side combat.Side, deliveries []combat.DeliveryDelta) string {
+	if isSelfAction(a, side, deliveries) {
+		if side == combat.SidePlayer {
+			return "undo"
+		}
+		return "redo"
+	}
+	if side == combat.SidePlayer {
+		return "arrow_forward"
+	}
+	return "arrow_back"
 }
 
 func resultClass(r sen.Result) string {

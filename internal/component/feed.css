@@ -315,7 +315,7 @@ button.turn-btn:last-of-type:not(:first-of-type) {
 .delta-summary-actions {
   flex: 1 1 auto;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
   min-width: 0;
@@ -419,6 +419,7 @@ button.turn-btn:last-of-type:not(:first-of-type) {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
+  min-width: 0;
   overflow: hidden;
 }
 
@@ -435,6 +436,10 @@ button.turn-btn:last-of-type:not(:first-of-type) {
   font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 20;
 }
 
+.delta-icon-flip {
+  transform: scaleX(-1);
+}
+
 .delta-val {
   flex: 0 0 auto;
   white-space: nowrap;
@@ -446,6 +451,7 @@ button.turn-btn:last-of-type:not(:first-of-type) {
   font-weight: 600;
 }
 
+.delta-summary-actions .delta-icon,
 .delta-line-action .delta-icon,
 .delta-line-counter .delta-icon {
   color: var(--on-surface-variant);
@@ -469,19 +475,9 @@ button.turn-btn:last-of-type:not(:first-of-type) {
 }
 
 .delta-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.25rem;
   font-size: 0.68rem;
   color: var(--outline);
   word-break: break-word;
-}
-
-.delta-note .delta-icon {
-  font-size: 12px;
-  margin-top: 0.14rem;
-  color: inherit;
-  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 20;
 }
 
 .delta-sep {

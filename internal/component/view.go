@@ -355,9 +355,19 @@ func TargetBadge(m sen.TargetMode) (string, string) {
 	return "self", ""
 }
 
+func formatDiffVal(v any) string {
+	if b, ok := v.(bool); ok {
+		if b {
+			return "y"
+		}
+		return "n"
+	}
+	return fmt.Sprint(v)
+}
+
 // FormatDiff renders a state change cleanly.
 func FormatDiff(c state.Change) string {
-	return fmt.Sprintf("%s %v→%v", c.Path, c.From, c.To)
+	return fmt.Sprintf("%s %s→%s", c.Path, formatDiffVal(c.From), formatDiffVal(c.To))
 }
 
 // TextSpan is a segment of narration text, either plain prose or quoted dialogue.
